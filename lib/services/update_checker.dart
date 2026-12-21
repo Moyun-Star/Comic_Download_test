@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 /// 当前正式版版本号，需与 pubspec.yaml 的 version 保持一致。
-const String appVersion = '2.27.2';
-const int appVersionCode = 89;
+const String appVersion = '2.27.3';
+const int appVersionCode = 90;
 
 /// 界面展示用的版本号：测试通道构建带 beta 后缀，便于和正式版区分。
 String get displayVersion =>
