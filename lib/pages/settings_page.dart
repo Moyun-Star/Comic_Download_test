@@ -1,0 +1,799 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../app_state.dart';
+import '../services/settings_store.dart';
+import '../services/update_checker.dart';
+import '../widgets/update_dialog.dart';
+
+class SettingsPage extends StatefulWidget {
+  final AppState state;
+
+  const SettingsPage({super.key, required this.state});
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late AppConfig _config;
+  late final TextEditingController _username;
+  late final TextEditingController _password;
+  late final TextEditingController _downloadDir;
+  late final TextEditingController _retryTimes;
+  late final TextEditingController _maxConcurrent;
+  late final FocusNode _downloadDirFocus;
+  late final FocusNode _retryTimesFocus;
+  late final FocusNode _maxConcurrentFocus;
+  bool _obscurePassword = true;
+  bool _pickingDirectory = false;
+  bool _savingAccount = false;
+  bool _checkingUpdate = false;
+  int? _cacheBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _config = widget.state.config.value;
+    _username = TextEditingController(text: _config.username);
+    _password = TextEditingController(text: _config.password);
+    _downloadDir = TextEditingController(text: _config.downloadDir);
+    _retryTimes = TextEditingController(text: '${_config.retryTimes}');
+    _maxConcurrent = TextEditingController(text: '${_config.maxConcurrent}');
+    _downloadDirFocus = FocusNode()
+      ..addListener(() {
+        if (!_downloadDirFocus.hasFocus) _saveDownloadDirectory();
+      });
+    _retryTimesFocus = FocusNode()
+      ..addListener(() {
+        if (!_retryTimesFocus.hasFocus) _saveRetryTimes();
+      });
+    _maxConcurrentFocus = FocusNode()
+      ..addListener(() {
+        if (!_maxConcurrentFocus.hasFocus) _saveMaxConcurrent();
+      });
+    _loadCacheSize();
+  }
+
+  @override
+  void dispose() {
+    _username.dispose();
+    _password.dispose();
+    _downloadDir.dispose();
+    _retryTimes.dispose();
+    _maxConcurrent.dispose();
+    _downloadDirFocus.dispose();
+    _retryTimesFocus.dispose();
+    _maxConcurrentFocus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadCacheSize() async {
+    try {
+      final size = await widget.state.native.getCacheSize();
+      if (mounted) setState(() => _cacheBytes = size);
+    } catch (_) {}
+  }
+
+  Future<void> _pickDownloadDirectory() async {
+    if (_pickingDirectory) return;
+    setState(() => _pickingDirectory = true);
+    try {
+      final selected = await widget.state.native.pickDownloadDirectory();
+      if (!mounted || selected == null || selected.isEmpty) return;
+      setState(() => _downloadDir.text = selected);
+      await _saveDownloadDirectory();
+    } catch (e) {
+      _message(e.toString().replaceFirst('PlatformException: ', ''));
+    } finally {
+      if (mounted) setState(() => _pickingDirectory = false);
+    }
+  }
+
+  Future<void> _restoreDefaultDirectory() async {
+    _downloadDir.text = widget.state.config.defaultDownloadDir;
+    await _saveDownloadDirectory();
+  }
+
+  Future<void> _saveDownloadDirectory() async {
+    final directory = _downloadDir.text.trim();
+    if (directory == _config.downloadDir) return;
+    if (directory.isEmpty) {
+      _downloadDir.text = _config.downloadDir;
+      _message('下载目录不能为空，已恢复原目录');
+      return;
+    }
+    try {
+      await Directory(directory).create(recursive: true);
+      await _commitConfig(
+        _config.copyWith(downloadDir: directory),
+        successMessage: '下载目录已自动保存',
+      );
+    } catch (e) {
+      _message('下载目录保存失败: $e');
+    }
+  }
+
+  void _saveRetryTimes() {
+    final value = int.tryParse(_retryTimes.text.trim());
+    if (value == null || value < 1 || value > 99) {
+      _retryTimes.text = '${_config.retryTimes}';
+      _message('重试次数须为 1-99，已恢复原值');
+      return;
+    }
+    if (value == _config.retryTimes) return;
+    _commitConfig(_config.copyWith(retryTimes: value));
+  }
+
+  void _saveMaxConcurrent() {
+    final value = int.tryParse(_maxConcurrent.text.trim());
+    if (value == null || value < 1 || value > 50) {
+      _maxConcurrent.text = '${_config.maxConcurrent}';
+      _message('最大同步下载数须为 1-50，已恢复原值');
+      return;
+    }
+    if (value == _config.maxConcurrent) return;
+    _commitConfig(_config.copyWith(maxConcurrent: value));
+  }
+
+  Future<void> _commitConfig(
+    AppConfig updated, {
+    String? successMessage,
+  }) async {
+    _config = updated;
+    if (mounted) setState(() {});
+    try {
+      await widget.state.config.save(updated);
+      if (successMessage != null) _message(successMessage);
+    } catch (e) {
+      _message('设置自动保存失败: $e');
+    }
+  }
+
+  Future<void> _saveAccount() async {
+    setState(() => _savingAccount = true);
+    try {
+      final updated = _config.copyWith(
+        username: _username.text.trim(),
+        password: _password.text,
+      );
+      await widget.state.config.save(updated);
+      _config = widget.state.config.value;
+      _message('账号密码已保存');
+    } catch (e) {
+      _message('账号保存失败: $e');
+    } finally {
+      if (mounted) setState(() => _savingAccount = false);
+    }
+  }
+
+  void _message(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  Future<void> _clearCache() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('清理缓存'),
+        content: const Text('将清理封面、在线阅读和临时缓存，不会删除已下载漫画。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('清理'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await widget.state.native.clearCache();
+    await _loadCacheSize();
+    _message('缓存已清理，已下载漫画未受影响');
+  }
+
+  Future<void> _checkUpdate() async {
+    setState(() => _checkingUpdate = true);
+    try {
+      final info = await UpdateChecker().fetch();
+      if (!mounted) return;
+      if (UpdateChecker.compareVersion(appVersion, info.version) >= 0) {
+        _message('当前已是最新版本（v$displayVersion）');
+        return;
+      }
+      await showUpdateDialog(context, info);
+    } catch (e) {
+      _message('检查更新失败: $e');
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  Future<void> _showLicense() async {
+    final license = await rootBundle.loadString('assets/LICENSE');
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => FractionallySizedBox(
+        widthFactor: 0.9,
+        heightFactor: 0.75,
+        child: Dialog(
+          insetPadding: EdgeInsets.zero,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 8, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'GNU General Public License v3.0',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: SelectableText(
+                    license,
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showHelp() {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('使用帮助'),
+        content: const SingleChildScrollView(
+          child: Text(
+            '【主页】输入纯数字漫画 ID 或 JM 车牌号，可下载整本或进入章节阅读。\n\n'
+            '【推荐/搜索】浏览排行榜，按作品、作者、标签等搜索，点击卡片查看详情。\n\n'
+            '【已下载】管理本地漫画，支持选择、多选删除和继续阅读。删除会移除漫画文件本体。\n\n'
+            '【阅读历史】点击历史恢复上次章节与页码；清除历史不会删除漫画文件。\n\n'
+            '【阅读器】支持滚动/翻页、右到左、缩放和章节切换。\n\n'
+            '【图片线路】自动测速选择低延迟线路，也可在主页手动切换。\n\n'
+            '【下载】建议配置账号密码；取消下载会保留已完成内容，再次下载自动跳过已有图片。',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        _section('账号', [
+          TextField(
+            controller: _username,
+            decoration: const InputDecoration(
+              labelText: '用户名',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _password,
+            obscureText: _obscurePassword,
+            decoration: InputDecoration(
+              labelText: '密码',
+              border: const OutlineInputBorder(),
+              suffixIcon: IconButton(
+                onPressed: () =>
+                    setState(() => _obscurePassword = !_obscurePassword),
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility : Icons.visibility_off,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            '账号密码需手动保存，其他设置会自动保存。\n未配置账号时使用游客模式，部分线路可能限速。',
+            style: TextStyle(fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.icon(
+              onPressed: _savingAccount ? null : _saveAccount,
+              icon: _savingAccount
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_outlined, size: 18),
+              label: const Text('保存账号'),
+            ),
+          ),
+        ]),
+        _section('下载', [
+          TextField(
+            controller: _downloadDir,
+            focusNode: _downloadDirFocus,
+            onSubmitted: (_) => _saveDownloadDirectory(),
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: '下载目录',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              SizedBox(
+                height: 32,
+                child: OutlinedButton.icon(
+                  onPressed: _pickingDirectory ? null : _pickDownloadDirectory,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.folder_open, size: 18),
+                  label: Text(_pickingDirectory ? '正在选择...' : '选择文件夹'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                height: 32,
+                child: OutlinedButton.icon(
+                  onPressed: _restoreDefaultDirectory,
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.restart_alt, size: 18),
+                  label: const Text('恢复默认'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _retryTimes,
+            focusNode: _retryTimesFocus,
+            onSubmitted: (_) => _saveRetryTimes(),
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: '重试次数（1-99）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _maxConcurrent,
+            focusNode: _maxConcurrentFocus,
+            onSubmitted: (_) => _saveMaxConcurrent(),
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: '最大同步下载数（1-50）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ]),
+        _section('阅读', [
+          _dropdown<int>(
+            label: '默认阅读模式',
+            value: _config.readingMode,
+            items: const {0: '滚动模式', 1: '翻页模式'},
+            onChanged: (value) =>
+                _config = _config.copyWith(readingMode: value),
+          ),
+          _switch(
+            '从右到左翻页',
+            _config.rightToLeft,
+            (value) => _config = _config.copyWith(rightToLeft: value),
+          ),
+          _switch(
+            '底部按钮切换章节',
+            _config.buttonChapterSwitch,
+            (value) => _config = _config.copyWith(buttonChapterSwitch: value),
+          ),
+          _switch(
+            '显示阅读滚动条',
+            _config.showScrollBar,
+            (value) => _config = _config.copyWith(showScrollBar: value),
+          ),
+          _dropdown<int>(
+            label: '图片质量',
+            value: _config.imageQuality,
+            items: const {0: '极速', 1: '均衡', 2: '质量', 3: '超级质量'},
+            onChanged: (value) =>
+                _config = _config.copyWith(imageQuality: value),
+          ),
+          _switch(
+            '强制竖屏',
+            _config.forcePortrait,
+            (value) => _config = _config.copyWith(forcePortrait: value),
+          ),
+          _switch(
+            '主页显示阅读历史按钮',
+            _config.showHistoryButton,
+            (value) => _config = _config.copyWith(showHistoryButton: value),
+          ),
+        ]),
+        _section('外观与更新', [
+          _dropdown<int>(
+            label: '显示模式',
+            value: _config.themeMode,
+            items: const {0: '跟随系统', 1: '正常', 2: '黑夜'},
+            onChanged: (value) => _config = _config.copyWith(themeMode: value),
+          ),
+          _dropdown<int>(
+            label: '主题',
+            value: _config.themePreset,
+            items: const {0: '默认', 1: '经典橙', 2: '自定义颜色'},
+            onChanged: (value) =>
+                _config = _config.copyWith(themePreset: value),
+          ),
+          if (_config.themePreset == 2) ...[
+            _colorTile(
+              '浅色·顶栏颜色',
+              _config.customBarLight,
+              (value) => _commitConfig(_config.copyWith(customBarLight: value)),
+            ),
+            _colorTile(
+              '浅色·背景颜色',
+              _config.customBgLight,
+              (value) => _commitConfig(_config.copyWith(customBgLight: value)),
+            ),
+            _colorTile(
+              '深色·顶栏颜色',
+              _config.customBarDark,
+              (value) => _commitConfig(_config.copyWith(customBarDark: value)),
+            ),
+            _colorTile(
+              '深色·背景颜色',
+              _config.customBgDark,
+              (value) => _commitConfig(_config.copyWith(customBgDark: value)),
+            ),
+          ],
+          _switch(
+            '启动时自动检查更新',
+            _config.autoUpdateCheck,
+            (value) => _config = _config.copyWith(autoUpdateCheck: value),
+          ),
+        ]),
+        Card(
+          child: Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.cleaning_services_outlined),
+                title: const Text('缓存管理'),
+                subtitle: Text(
+                  '缓存大小：${_cacheBytes == null ? '计算中...' : _formatBytes(_cacheBytes!)}',
+                ),
+                trailing: TextButton(
+                  onPressed: _clearCache,
+                  child: const Text('清理'),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.system_update_alt),
+                title: const Text('检查更新'),
+                subtitle: Text('当前版本 $displayVersion'),
+                trailing: _checkingUpdate
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.chevron_right),
+                onTap: _checkingUpdate ? null : _checkUpdate,
+              ),
+              ListTile(
+                leading: const Icon(Icons.help_outline),
+                title: const Text('使用帮助'),
+                onTap: _showHelp,
+              ),
+              ListTile(
+                leading: const Icon(Icons.gavel_outlined),
+                title: const Text('开源许可 GPL-3.0'),
+                subtitle: const Text('查看许可证全文'),
+                onTap: _showLicense,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _section(String title, List<Widget> children) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 12),
+            ...children,
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _switch(String title, bool value, ValueChanged<bool> onChanged) {
+    return SwitchListTile(
+      title: Text(title),
+      value: value,
+      contentPadding: EdgeInsets.zero,
+      onChanged: (changed) {
+        onChanged(changed);
+        _commitConfig(_config);
+      },
+    );
+  }
+
+  Widget _dropdown<T>({
+    required String label,
+    required T value,
+    required Map<T, String> items,
+    required ValueChanged<T> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: DropdownButtonFormField<T>(
+        initialValue: value,
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+        ),
+        items: items.entries
+            .map(
+              (entry) => DropdownMenuItem<T>(
+                value: entry.key,
+                child: Text(entry.value),
+              ),
+            )
+            .toList(),
+        onChanged: (selected) {
+          if (selected != null) {
+            onChanged(selected);
+            _commitConfig(_config);
+          }
+        },
+      ),
+    );
+  }
+
+  Widget _colorTile(String title, int value, ValueChanged<int> onChanged) {
+    final color = Color(value);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '#${value.toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(width: 8),
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: Theme.of(context).colorScheme.outlineVariant,
+              ),
+            ),
+          ),
+          const Icon(Icons.chevron_right),
+        ],
+      ),
+      onTap: () async {
+        final picked = await showDialog<Color>(
+          context: context,
+          builder: (_) => _ColorPickerDialog(initial: color),
+        );
+        if (picked != null) onChanged(picked.toARGB32());
+      },
+    );
+  }
+
+  static String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) {
+      return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB';
+  }
+}
+
+/// 主题颜色选择器：预设色板 + 十六进制输入，返回用户确认的颜色。
+class _ColorPickerDialog extends StatefulWidget {
+  final Color initial;
+
+  const _ColorPickerDialog({required this.initial});
+
+  @override
+  State<_ColorPickerDialog> createState() => _ColorPickerDialogState();
+}
+
+class _ColorPickerDialogState extends State<_ColorPickerDialog> {
+  static const List<int> _palette = <int>[
+    0xFF5B67F1,
+    0xFF8F96FF,
+    0xFF2196F3,
+    0xFF00BCD4,
+    0xFF009688,
+    0xFF4CAF50,
+    0xFF8BC34A,
+    0xFFFFC107,
+    0xFFFF9800,
+    0xFFFF5722,
+    0xFFF44336,
+    0xFFE91E63,
+    0xFF9C27B0,
+    0xFF673AB7,
+    0xFF795548,
+    0xFF607D8B,
+    0xFFF5F6FA,
+    0xFFFFFFFF,
+    0xFF121212,
+    0xFF1E1E1E,
+  ];
+
+  late Color _color;
+  late final TextEditingController _hex;
+
+  @override
+  void initState() {
+    super.initState();
+    _color = widget.initial;
+    _hex = TextEditingController(text: _toHex(widget.initial));
+  }
+
+  @override
+  void dispose() {
+    _hex.dispose();
+    super.dispose();
+  }
+
+  static String _toHex(Color color) => color
+      .toARGB32()
+      .toRadixString(16)
+      .padLeft(8, '0')
+      .substring(2)
+      .toUpperCase();
+
+  void _applyHex(String raw) {
+    final value = raw.trim().replaceAll('#', '');
+    if (value.length != 6) return;
+    final parsed = int.tryParse(value, radix: 16);
+    if (parsed == null) return;
+    setState(() => _color = Color(0xFF000000 | parsed));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('选择颜色'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _color,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: TextField(
+                    controller: _hex,
+                    decoration: const InputDecoration(
+                      labelText: '十六进制颜色',
+                      hintText: '5B67F1',
+                      prefixText: '#',
+                      border: OutlineInputBorder(),
+                    ),
+                    onSubmitted: _applyHex,
+                    onChanged: _applyHex,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: _palette.map((value) {
+                final color = Color(value);
+                final selected = color.toARGB32() == _color.toARGB32();
+                return InkWell(
+                  onTap: () {
+                    setState(() => _color = color);
+                    _hex.text = _toHex(color);
+                  },
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.outlineVariant,
+                        width: selected ? 3 : 1,
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _color),
+          child: const Text('确定'),
+        ),
+      ],
+    );
+  }
+}
