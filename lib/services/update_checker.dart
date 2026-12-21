@@ -45,6 +45,11 @@ const String updateChannel = String.fromEnvironment(
   defaultValue: 'production',
 );
 
+/// 测试通道的源码仓库；正式通道留空，确保正式包里没有该入口与地址。
+const String testSourceRepositoryUrl = updateChannel == 'test'
+    ? 'https://github.com/Moyun-Star/Comic_Download_test'
+    : '';
+
 const String _productionVersionJson =
     'https://gitee.com/moyun_star/comic-downloader-update/raw/master/version.json';
 const String _testVersionJson =

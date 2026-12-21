@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
 import '../services/settings_store.dart';
@@ -266,6 +267,51 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// 仅测试通道提供：展示 GPL-3.0 源码仓库地址，支持复制与跳转。
+  Future<void> _showSourceCode() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('源代码'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '本应用遵循 GPL-3.0 协议开源。测试版源码托管在 GitHub，可自由查看、克隆并按协议再分发。',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            SelectableText(
+              testSourceRepositoryUrl,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(
+                const ClipboardData(text: testSourceRepositoryUrl),
+              );
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+              _message('源码地址已复制');
+            },
+            child: const Text('复制链接'),
+          ),
+          FilledButton.icon(
+            onPressed: () => launchUrl(
+              Uri.parse(testSourceRepositoryUrl),
+              mode: LaunchMode.externalApplication,
+            ),
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('在浏览器打开'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showHelp() {
     showDialog<void>(
       context: context,
@@ -524,6 +570,13 @@ class _SettingsPageState extends State<SettingsPage> {
                 title: const Text('使用帮助'),
                 onTap: _showHelp,
               ),
+              if (testSourceRepositoryUrl.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.code),
+                  title: const Text('源代码'),
+                  subtitle: const Text('查看测试版 GitHub 源码仓库'),
+                  onTap: _showSourceCode,
+                ),
               ListTile(
                 leading: const Icon(Icons.gavel_outlined),
                 title: const Text('开源许可 GPL-3.0'),
