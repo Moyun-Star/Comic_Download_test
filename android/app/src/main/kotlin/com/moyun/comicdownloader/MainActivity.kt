@@ -28,10 +28,12 @@ class MainActivity : FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newFixedThreadPool(4)
     private var downloadDirectoryResult: MethodChannel.Result? = null
+    private var allFilesAccessResult: MethodChannel.Result? = null
 
     companion object {
         private const val REQUEST_PICK_DOWNLOAD_DIRECTORY = 4102
         private const val REQUEST_FILE_MANAGEMENT_PERMISSION = 4103
+        private const val REQUEST_ALL_FILES_ACCESS = 4104
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -46,6 +48,8 @@ class MainActivity : FlutterActivity() {
                         result.success(dir.absolutePath)
                     }
                     "pickDownloadDirectory" -> openDownloadDirectoryPicker(result)
+                    "hasAllFilesAccess" -> result.success(hasFileManagementPermission())
+                    "requestAllFilesAccess" -> requestAllFilesAccess(result)
                     "getImageCacheDir" -> {
                         val dir = File(cacheDir, "image_cache")
                         if (!dir.exists()) dir.mkdirs()
@@ -199,8 +203,67 @@ class MainActivity : FlutterActivity() {
         pending.success(null)
     }
 
+    /**
+     * 申请「所有文件访问」权限：旧版下载目录（公共 Download/Comic_Download）
+     * 在 Android 11+ 必须拿到该权限才能读取与迁移。返回是否已获得授权。
+     */
+    private fun requestAllFilesAccess(result: MethodChannel.Result) {
+        if (hasFileManagementPermission()) {
+            result.success(true)
+            return
+        }
+        if (allFilesAccessResult != null) {
+            result.error("PERMISSION_REQUEST_ACTIVE", "权限申请已在进行中", null)
+            return
+        }
+        allFilesAccessResult = result
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                startActivityForResult(
+                    Intent(
+                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:$packageName")
+                    ),
+                    REQUEST_ALL_FILES_ACCESS
+                )
+            } catch (_: Exception) {
+                try {
+                    startActivityForResult(
+                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                        REQUEST_ALL_FILES_ACCESS
+                    )
+                } catch (e: Exception) {
+                    allFilesAccessResult = null
+                    result.error(
+                        "PERMISSION_SETTINGS_UNAVAILABLE",
+                        "无法打开文件权限设置",
+                        e.message
+                    )
+                }
+            }
+        } else {
+            requestPermissions(
+                arrayOf(
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                ),
+                REQUEST_ALL_FILES_ACCESS
+            )
+        }
+    }
+
+    private fun finishAllFilesAccessRequest() {
+        val pending = allFilesAccessResult ?: return
+        allFilesAccessResult = null
+        pending.success(hasFileManagementPermission())
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
+            finishAllFilesAccessRequest()
+            return
+        }
         if (requestCode == REQUEST_FILE_MANAGEMENT_PERMISSION) {
             if (hasFileManagementPermission()) {
                 launchDownloadDirectoryPicker()
@@ -270,6 +333,10 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_ALL_FILES_ACCESS) {
+            finishAllFilesAccessRequest()
+            return
+        }
         if (requestCode != REQUEST_FILE_MANAGEMENT_PERMISSION) return
         if (hasFileManagementPermission()) {
             launchDownloadDirectoryPicker()

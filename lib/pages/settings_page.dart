@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -5,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_state.dart';
+import '../services/legacy_migrator.dart';
 import '../services/settings_store.dart';
 import '../services/update_checker.dart';
 import '../widgets/update_dialog.dart';
@@ -32,6 +34,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _pickingDirectory = false;
   bool _savingAccount = false;
   bool _checkingUpdate = false;
+  bool _migrating = false;
   int? _cacheBytes;
 
   @override
@@ -267,6 +270,247 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  /// 迁移旧版下载内容：申请权限 → 探测旧目录 → 确认 → 转换迁移 → 补全封面与信息。
+  Future<void> _migrateLegacy() async {
+    if (_migrating) return;
+    if (!await _ensureAllFilesAccess()) return;
+    final migrator = LegacyMigrator();
+    final legacyDir = await _readLegacyDownloadDir();
+    try {
+      final roots = await migrator.findRoots(
+        _config.downloadDir,
+        legacyDir: legacyDir,
+      );
+      final albums = await migrator.scanAlbums(roots);
+      if (albums.isEmpty) {
+        await _showNoLegacyDialog(roots);
+        return;
+      }
+      await _confirmAndMigrate(migrator, albums);
+    } catch (e) {
+      _message('扫描旧版下载目录失败: $e');
+    }
+  }
+
+  Future<bool> _ensureAllFilesAccess() async {
+    if (await widget.state.native.hasAllFilesAccess()) return true;
+    if (!mounted) return false;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('需要文件访问权限'),
+        content: const Text(
+          '导入旧版下载内容需要读取公共存储里的 Download/Comic_Download 目录，'
+          '请授予「所有文件访问」权限后重试。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('去授权'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true) return false;
+    final granted = await widget.state.native.requestAllFilesAccess();
+    if (!granted) _message('未获得文件访问权限，无法读取旧版下载目录');
+    return granted;
+  }
+
+  Future<String> _readLegacyDownloadDir() async {
+    try {
+      final legacy = await widget.state.native.readLegacyData();
+      final config = legacy['config'];
+      if (config is Map) return config['downloadDir']?.toString() ?? '';
+    } catch (_) {}
+    return '';
+  }
+
+  Future<void> _showNoLegacyDialog(List<String> roots) async {
+    if (!mounted) return;
+    final manual = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('未检测到旧版下载内容'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('已检查以下目录：'),
+            const SizedBox(height: 6),
+            if (roots.isEmpty) const Text('（没有可读取的旧版目录）'),
+            ...roots.map((path) => Text('· $path', style: const TextStyle(fontSize: 12))),
+            const SizedBox(height: 12),
+            const Text(
+              '如果旧版漫画保存在其他位置，可手动选择该文件夹进行导入。',
+              style: TextStyle(fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('关闭'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('手动选择文件夹'),
+          ),
+        ],
+      ),
+    );
+    if (manual != true) return;
+    final selected = await widget.state.native.pickDownloadDirectory();
+    if (!mounted || selected == null || selected.isEmpty) return;
+    final migrator = LegacyMigrator();
+    try {
+      final albums = await migrator.scanPath(selected);
+      if (albums.isEmpty) {
+        _message('所选文件夹中没有可迁移的旧版漫画');
+        return;
+      }
+      await _confirmAndMigrate(migrator, albums);
+    } catch (e) {
+      _message('扫描所选文件夹失败: $e');
+    }
+  }
+
+  Future<void> _confirmAndMigrate(
+    LegacyMigrator migrator,
+    List<LegacyAlbum> albums,
+  ) async {
+    if (!mounted) return;
+    final preview = albums.take(8).map((album) => '· ${album.name}').join('\n');
+    final rest = albums.length > 8 ? '\n… 其余 ${albums.length - 8} 部' : '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('迁移旧版下载内容'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('检测到 ${albums.length} 部旧版漫画：'),
+              const SizedBox(height: 6),
+              Text('$preview$rest', style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 12),
+              Text('目标目录：${_config.downloadDir}', style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 8),
+              const Text(
+                '迁移会把图片移动到新目录结构（章节加 001_ 前缀），并补全缺失的封面与作者信息；'
+                '旧目录中的漫画文件会被移走。',
+                style: TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('开始迁移'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await _performMigration(migrator, albums);
+  }
+
+  Future<void> _performMigration(
+    LegacyMigrator migrator,
+    List<LegacyAlbum> albums,
+  ) async {
+    setState(() => _migrating = true);
+    final progress = ValueNotifier<({int done, int total, String text})>(
+      (done: 0, total: albums.length, text: '正在准备迁移...'),
+    );
+    BuildContext? dialogContext;
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        dialogContext = ctx;
+        return AlertDialog(
+          title: const Text('正在迁移'),
+          content: ValueListenableBuilder<({int done, int total, String text})>(
+            valueListenable: progress,
+            builder: (_, value, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(
+                  value: value.total == 0 ? null : value.done / value.total,
+                ),
+                const SizedBox(height: 12),
+                Text(value.text),
+                const SizedBox(height: 4),
+                Text(
+                  '${value.done}/${value.total}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    ));
+
+    void closeProgress() {
+      final ctx = dialogContext;
+      if (ctx != null && ctx.mounted) Navigator.of(ctx).pop();
+    }
+
+    try {
+      final result = await migrator.migrate(
+        albums: albums,
+        targetDir: _config.downloadDir,
+        client: widget.state.client,
+        native: widget.state.native,
+        onProgress: (done, total, text) =>
+            progress.value = (done: done, total: total, text: text),
+      );
+      widget.state.addLog(
+        '旧版迁移完成：${result.albumCount} 部漫画、${result.fileCount} 张图片，'
+        '失败 ${result.failedCount} 项，补全封面 ${result.coverFilled} 部、'
+        '信息 ${result.infoFilled} 部',
+      );
+      closeProgress();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('迁移完成'),
+          content: Text(
+            '已迁移 ${result.albumCount} 部漫画、${result.fileCount} 张图片。\n'
+            '失败 ${result.failedCount} 项，补全封面 ${result.coverFilled} 部、'
+            '作者/简介 ${result.infoFilled} 部。\n'
+            '前往「已下载」即可查看。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      closeProgress();
+      _message('迁移失败: $e');
+    } finally {
+      if (mounted) setState(() => _migrating = false);
+    }
+  }
+
   /// 仅测试通道提供：展示 GPL-3.0 源码仓库地址，支持复制与跳转。
   Future<void> _showSourceCode() async {
     await showDialog<void>(
@@ -453,6 +697,35 @@ class _SettingsPageState extends State<SettingsPage> {
               labelText: '最大同步下载数（1-50）',
               border: OutlineInputBorder(),
             ),
+          ),
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerRight,
+            child: SizedBox(
+              height: 32,
+              child: FilledButton.tonalIcon(
+                onPressed: _migrating ? null : _migrateLegacy,
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  visualDensity: VisualDensity.compact,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: _migrating
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.move_to_inbox_outlined, size: 18),
+                label: Text(_migrating ? '正在迁移...' : '迁移旧版下载文件'),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            '将旧版保存在 Download/Comic_Download 的漫画导入当前下载目录，'
+            '并补全封面与作者信息。',
+            style: TextStyle(fontSize: 12),
           ),
         ]),
         _section('阅读', [

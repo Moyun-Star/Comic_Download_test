@@ -12,6 +12,16 @@ class NativeBridge {
     return _channel.invokeMethod<String>('pickDownloadDirectory');
   }
 
+  /// 是否已获得「所有文件访问」权限（读取公共 Download 目录需要）。
+  Future<bool> hasAllFilesAccess() async {
+    return await _channel.invokeMethod<bool>('hasAllFilesAccess') ?? false;
+  }
+
+  /// 跳转系统设置申请「所有文件访问」权限，返回用户授权后的结果。
+  Future<bool> requestAllFilesAccess() async {
+    return await _channel.invokeMethod<bool>('requestAllFilesAccess') ?? false;
+  }
+
   Future<String> getImageCacheDir() async {
     return await _channel.invokeMethod<String>('getImageCacheDir') ?? '';
   }
