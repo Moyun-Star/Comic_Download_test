@@ -6,11 +6,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_state.dart';
 import 'pages/downloaded_page.dart';
+import 'pages/favorites_page.dart';
 import 'pages/history_page.dart';
 import 'pages/home_page.dart';
 import 'pages/ranking_page.dart';
 import 'pages/search_page.dart';
 import 'pages/settings_page.dart';
+import 'services/favorite_store.dart';
 import 'services/history_store.dart';
 import 'services/native_bridge.dart';
 import 'services/settings_store.dart';
@@ -31,9 +33,12 @@ Future<void> main() async {
   await native.setForcePortrait(config.value.forcePortrait);
   final history = HistoryStore(preferences);
   await history.load(legacyJson: config.legacyHistoryJson);
+  final favorites = FavoriteStore(preferences);
+  await favorites.load();
   final state = AppState(
     config: config,
     history: history,
+    favorites: favorites,
     native: native,
     cacheDirectory: cacheDir,
   );
@@ -82,6 +87,15 @@ class _ComicDownloaderAppState extends State<ComicDownloaderApp> {
           },
           theme: _theme(lightSeed, Brightness.light, config),
           darkTheme: _theme(darkSeed, Brightness.dark, config),
+          builder: (context, child) {
+            final media = MediaQuery.of(context);
+            return MediaQuery(
+              data: media.copyWith(
+                textScaler: TextScaler.linear(config.uiScalePercent / 100),
+              ),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: MainShell(state: widget.state),
         );
       },
@@ -183,6 +197,17 @@ class _MainShellState extends State<MainShell> {
         appBar: AppBar(
           title: Text(_titles[_index]),
           actions: [
+            IconButton(
+              tooltip: '收藏夹',
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => FavoritesPage(state: widget.state),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.star_border),
+            ),
             if (widget.state.config.value.showHistoryButton)
               IconButton(
                 tooltip: '阅读历史',

@@ -7,8 +7,10 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../app_state.dart';
 import '../services/history_store.dart';
 import '../services/library_service.dart';
+import '../widgets/chapter_group_bar.dart';
 import '../widgets/comic_widgets.dart';
 import 'author_works_page.dart';
+import 'tag_works_page.dart';
 
 class LocalChaptersPage extends StatefulWidget {
   final AppState state;
@@ -33,6 +35,7 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
   List<String> _tags = const <String>[];
   String _description = '';
   bool _loading = true;
+  int? _selectedGroup;
   String _error = '';
 
   @override
@@ -127,6 +130,15 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
           builder: (_) => AuthorWorksPage(state: widget.state, author: author),
         ),
       ),
+      onTagSearch: _openTagSearch,
+    );
+  }
+
+  void _openTagSearch(String tag) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TagWorksPage(state: widget.state, tag: tag),
+      ),
     );
   }
 
@@ -137,6 +149,19 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
         ? widget.comic.pageCount
         : _chapters.fold<int>(0, (total, chapter) => total + chapter.pageCount);
     final history = _continueHistory();
+    // 章节按位置每 20 章分组（与章节号码无关）。
+    const groupSize = 20;
+    final chapterTotal = _chapters.length;
+    final groupCount = (chapterTotal + groupSize - 1) ~/ groupSize;
+    final currentChapterIndex = history?.chapterIndex;
+    final currentGroup = currentChapterIndex == null
+        ? null
+        : currentChapterIndex ~/ groupSize;
+    final selectedGroup = groupCount == 0
+        ? 0
+        : (_selectedGroup ?? currentGroup ?? 0)
+              .clamp(0, groupCount - 1)
+              .toInt();
     final continueChapter = history == null
         ? null
         : _chapters[history.chapterIndex];
@@ -239,20 +264,39 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
             Wrap(
               spacing: 6,
               runSpacing: 6,
-              children: _tags.map((tag) => Chip(label: Text(tag))).toList(),
+              children: _tags
+                  .map(
+                    (tag) => ActionChip(
+                      label: Text(tag),
+                      onPressed: () => _openTagSearch(tag),
+                    ),
+                  )
+                  .toList(),
             ),
           ],
           if (_description.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const Text('简介', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 20),
+            const Text(
+              '简介',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 6),
-            SelectableText(_description),
+            ExpandableText(_description, maxLines: 5),
           ],
           const SizedBox(height: 20),
           Text(
             '章节列表（$chapterCount）',
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
           ),
+          if (!_loading && groupCount > 1) ...[
+            const SizedBox(height: 8),
+            ChapterGroupBar(
+              total: chapterTotal,
+              currentIndex: currentChapterIndex,
+              selectedGroup: selectedGroup,
+              onSelected: (group) => setState(() => _selectedGroup = group),
+            ),
+          ],
           const SizedBox(height: 6),
           if (_loading)
             const Padding(
@@ -272,7 +316,13 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
               child: Center(child: Text('暂无本地章节')),
             )
           else
-            ..._chapters.asMap().entries.map((entry) {
+            ..._chapters.asMap().entries
+                .where(
+                  (entry) =>
+                      entry.key >= selectedGroup * groupSize &&
+                      entry.key < (selectedGroup + 1) * groupSize,
+                )
+                .map((entry) {
               final index = entry.key;
               final chapter = entry.value;
               final isLastRead = history?.chapterIndex == index;
@@ -368,27 +418,23 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
   void _onReaderPointerDown(PointerDownEvent event) {
     _dragStartY = event.position.dy;
     _dragEdge = 0;
+    // 只有手指按下时就已在章节首/尾，才允许拖动换章；
+    // 避免快速滑动到章末时被误判为下拉/上拉而切换章节。
+    if (_readingMode != 0) return;
+    final metrics = _lastMetrics;
+    if (metrics == null) return;
+    if (metrics.pixels <= metrics.minScrollExtent + 0.5 && _hasPreviousChapter) {
+      _dragEdge = -1;
+    } else if (metrics.pixels >= metrics.maxScrollExtent - 0.5 &&
+        _hasNextChapter) {
+      _dragEdge = 1;
+    }
   }
 
   void _onReaderPointerMove(PointerMoveEvent event) {
     if (_readingMode != 0 || _dragStartY == null) return;
-    final metrics = _lastMetrics;
-    if (metrics == null) return;
+    if (_dragEdge == 0) return;
     final dy = event.position.dy - _dragStartY!;
-    if (_dragEdge == 0) {
-      // 到达章节首/尾并继续向外拖动时才开始累计，避免滚动途中误触。
-      final atTop = metrics.pixels <= metrics.minScrollExtent + 0.5;
-      final atBottom = metrics.pixels >= metrics.maxScrollExtent - 0.5;
-      if (atTop && dy > 0 && _hasPreviousChapter) {
-        _dragEdge = -1;
-      } else if (atBottom && dy < 0 && _hasNextChapter) {
-        _dragEdge = 1;
-      } else {
-        return;
-      }
-      _dragStartY = event.position.dy;
-      return;
-    }
     // 净位移模式：回拖会同步减小，回到起点即取消换章。
     final extent = _dragEdge < 0 ? dy : -dy;
     final direction = extent > 0 ? _dragEdge : 0;
@@ -626,52 +672,49 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
       pageCount - 1,
     );
     return Material(
-      color: const Color(0xF0111111),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 56,
-          child: Row(
-            children: [
-              Expanded(
-                child: Slider(
-                  value: displayPage.toDouble(),
-                  min: 0,
-                  max: pageCount > 1 ? (pageCount - 1).toDouble() : 1,
-                  divisions: pageCount > 1 ? pageCount - 1 : null,
-                  label: '${displayPage + 1}/$pageCount',
-                  onChangeStart: pageCount > 1
-                      ? (_) {
-                          _sliderDragging = true;
-                          _hideUiTimer?.cancel();
-                        }
-                      : null,
-                  onChanged: pageCount > 1
-                      ? (value) {
-                          final target = value.round();
-                          setState(() => _sliderPreviewPage = target);
-                          if (_readingMode == 0) _jumpToPage(target, pageCount);
-                        }
-                      : null,
-                  onChangeEnd: pageCount > 1
-                      ? (value) {
-                          _sliderDragging = false;
-                          _jumpToPage(value.round(), pageCount);
-                          _scheduleHideUi();
-                        }
-                      : null,
-                ),
+      color: const Color(0xB3000000),
+      child: SizedBox(
+        height: 56,
+        child: Row(
+          children: [
+            Expanded(
+              child: Slider(
+                value: displayPage.toDouble(),
+                min: 0,
+                max: pageCount > 1 ? (pageCount - 1).toDouble() : 1,
+                divisions: pageCount > 1 ? pageCount - 1 : null,
+                label: '${displayPage + 1}/$pageCount',
+                onChangeStart: pageCount > 1
+                    ? (_) {
+                        _sliderDragging = true;
+                        _hideUiTimer?.cancel();
+                      }
+                    : null,
+                onChanged: pageCount > 1
+                    ? (value) {
+                        final target = value.round();
+                        setState(() => _sliderPreviewPage = target);
+                        if (_readingMode == 0) _jumpToPage(target, pageCount);
+                      }
+                    : null,
+                onChangeEnd: pageCount > 1
+                    ? (value) {
+                        _sliderDragging = false;
+                        _jumpToPage(value.round(), pageCount);
+                        _scheduleHideUi();
+                      }
+                    : null,
               ),
-              SizedBox(
-                width: 100,
-                child: Text(
-                  '第 ${displayPage + 1} / $pageCount 页',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                ),
+            ),
+            SizedBox(
+              width: 100,
+              child: Text(
+                '第 ${displayPage + 1} / $pageCount 页',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -699,40 +742,6 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
     final hasNext = _chapterIndex < widget.chapters.length - 1;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: _readerUiVisible
-          ? AppBar(
-              backgroundColor: Colors.black,
-              foregroundColor: Colors.white,
-              title: Text(
-                '${chapter.name}${pageCount > 0 ? ' · ${_currentPage + 1}/$pageCount' : ''}',
-                style: const TextStyle(fontSize: 15),
-              ),
-              actions: [
-                IconButton(
-                  tooltip: '上一章',
-                  onPressed: hasPrevious ? () => _changeChapter(-1) : null,
-                  icon: const Icon(Icons.skip_previous),
-                ),
-                IconButton(
-                  tooltip: '章节列表',
-                  onPressed: _showChapters,
-                  icon: const Icon(Icons.list_alt),
-                ),
-                IconButton(
-                  tooltip: _readingMode == 0 ? '切换翻页模式' : '切换滚动模式',
-                  onPressed: pageCount == 0 ? null : _switchReadingMode,
-                  icon: Icon(
-                    _readingMode == 0 ? Icons.auto_stories : Icons.view_stream,
-                  ),
-                ),
-                IconButton(
-                  tooltip: '下一章',
-                  onPressed: hasNext ? () => _changeChapter(1) : null,
-                  icon: const Icon(Icons.skip_next),
-                ),
-              ],
-            )
-          : null,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: _onReaderTap,
@@ -761,12 +770,38 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
                   ),
                 ),
               ),
+            // 菜单栏以半透明浮层覆盖在画面上，避免显示/隐藏时挤压阅读区域。
+            if (_readerUiVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: _buildOverlayTopBar(
+                  chapter,
+                  pageCount,
+                  hasPrevious: hasPrevious,
+                  hasNext: hasNext,
+                ),
+              ),
             if (pageCount > 0 && _readerUiVisible)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: _buildReaderBottomBar(pageCount),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildReaderBottomBar(pageCount),
+                      if (widget.state.config.value.buttonChapterSwitch)
+                        _buildChapterSwitchBar(
+                          hasPrevious: hasPrevious,
+                          hasNext: hasNext,
+                        ),
+                    ],
+                  ),
+                ),
               )
             else if (pageCount > 0)
               Positioned(
@@ -787,33 +822,79 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
           ],
         ),
       ),
-      bottomNavigationBar:
-          widget.state.config.value.buttonChapterSwitch && _readerUiVisible
-          ? SafeArea(
-              child: Container(
-                color: Colors.black,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TextButton.icon(
-                      onPressed: hasPrevious ? () => _changeChapter(-1) : null,
-                      icon: const Icon(Icons.arrow_back),
-                      label: const Text('上一章'),
-                    ),
-                    TextButton.icon(
-                      onPressed: hasNext ? () => _changeChapter(1) : null,
-                      icon: const Icon(Icons.arrow_forward),
-                      label: const Text('下一章'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : null,
+    );
+  }
+
+  /// 半透明顶部菜单，浮在阅读画面上方。
+  Widget _buildOverlayTopBar(
+    LocalChapter chapter,
+    int pageCount, {
+    required bool hasPrevious,
+    required bool hasNext,
+  }) {
+    return AppBar(
+      backgroundColor: const Color(0xB3000000),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      foregroundColor: Colors.white,
+      title: Text(
+        '${chapter.name}${pageCount > 0 ? ' · ${_currentPage + 1}/$pageCount' : ''}',
+        style: const TextStyle(fontSize: 15),
+      ),
+      actions: [
+        IconButton(
+          tooltip: '上一章',
+          onPressed: hasPrevious ? () => _changeChapter(-1) : null,
+          icon: const Icon(Icons.skip_previous),
+        ),
+        IconButton(
+          tooltip: '章节列表',
+          onPressed: _showChapters,
+          icon: const Icon(Icons.list_alt),
+        ),
+        IconButton(
+          tooltip: _readingMode == 0 ? '切换翻页模式' : '切换滚动模式',
+          onPressed: pageCount == 0 ? null : _switchReadingMode,
+          icon: Icon(
+            _readingMode == 0 ? Icons.auto_stories : Icons.view_stream,
+          ),
+        ),
+        IconButton(
+          tooltip: '下一章',
+          onPressed: hasNext ? () => _changeChapter(1) : null,
+          icon: const Icon(Icons.skip_next),
+        ),
+      ],
+    );
+  }
+
+  /// 半透明底部换章栏，浮在画面上方。
+  Widget _buildChapterSwitchBar({
+    required bool hasPrevious,
+    required bool hasNext,
+  }) {
+    return Material(
+      color: const Color(0xB3000000),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: hasPrevious ? () => _changeChapter(-1) : null,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('上一章'),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: hasNext ? () => _changeChapter(1) : null,
+              icon: const Icon(Icons.arrow_forward),
+              label: const Text('下一章'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -833,14 +914,11 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
           setState(() => _currentPage = index);
           _saveHistory(index, immediate: true);
         },
-        itemBuilder: (_, index) => InteractiveViewer(
-          maxScale: 4,
-          child: Center(
-            child: LocalFileImage(
-              key: ValueKey('local_page_${chapter.imagePaths[index]}'),
-              imagePath: chapter.imagePaths[index],
-              fit: BoxFit.contain,
-            ),
+        itemBuilder: (_, index) => Center(
+          child: LocalFileImage(
+            key: ValueKey('local_page_${chapter.imagePaths[index]}'),
+            imagePath: chapter.imagePaths[index],
+            fit: BoxFit.contain,
           ),
         ),
       );
@@ -858,9 +936,15 @@ class _LocalReaderPageState extends State<LocalReaderPage> {
         fit: BoxFit.fitWidth,
       ),
     );
-    return widget.state.config.value.showScrollBar
-        ? Scrollbar(child: list)
-        : list;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        _lastMetrics = notification.metrics;
+        return false;
+      },
+      child: widget.state.config.value.showScrollBar
+          ? Scrollbar(child: list)
+          : list,
+    );
   }
 }
 

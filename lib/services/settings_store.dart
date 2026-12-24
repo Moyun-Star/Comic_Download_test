@@ -20,7 +20,10 @@ class AppConfig {
   final int imageQuality;
   final bool forcePortrait;
   final bool autoUpdateCheck;
+  final bool autoCleanCache;
   final int maxConcurrent;
+  /// 界面与字体缩放百分比：90 / 100 / 115 / 130。
+  final int uiScalePercent;
   /// 作品列表显示模式：0=大卡片 1=中卡片 2=小卡片 3=列表
   final int layoutMode;
   final int themeMode;
@@ -43,7 +46,9 @@ class AppConfig {
     this.imageQuality = 2,
     this.forcePortrait = false,
     this.autoUpdateCheck = true,
+    this.autoCleanCache = true,
     this.maxConcurrent = 32,
+    this.uiScalePercent = 100,
     this.layoutMode = 0,
     this.themeMode = 0,
     this.themePreset = 0,
@@ -66,7 +71,9 @@ class AppConfig {
     int? imageQuality,
     bool? forcePortrait,
     bool? autoUpdateCheck,
+    bool? autoCleanCache,
     int? maxConcurrent,
+    int? uiScalePercent,
     int? layoutMode,
     int? themeMode,
     int? themePreset,
@@ -88,7 +95,9 @@ class AppConfig {
       imageQuality: imageQuality ?? this.imageQuality,
       forcePortrait: forcePortrait ?? this.forcePortrait,
       autoUpdateCheck: autoUpdateCheck ?? this.autoUpdateCheck,
+      autoCleanCache: autoCleanCache ?? this.autoCleanCache,
       maxConcurrent: maxConcurrent ?? this.maxConcurrent,
+      uiScalePercent: uiScalePercent ?? this.uiScalePercent,
       layoutMode: layoutMode ?? this.layoutMode,
       themeMode: themeMode ?? this.themeMode,
       themePreset: themePreset ?? this.themePreset,
@@ -112,7 +121,9 @@ class AppConfig {
     'imageQuality': imageQuality,
     'forcePortrait': forcePortrait,
     'autoUpdateCheck': autoUpdateCheck,
+    'autoCleanCache': autoCleanCache,
     'maxConcurrent': maxConcurrent,
+    'uiScalePercent': uiScalePercent,
     'layoutMode': layoutMode,
     'themeMode': themeMode,
     'themePreset': themePreset,
@@ -127,6 +138,7 @@ class AppConfig {
         (json[key] as num?)?.toInt() ?? fallback;
     bool boolean(String key, bool fallback) => json[key] as bool? ?? fallback;
     String text(String key) => json[key]?.toString() ?? '';
+    final savedScale = integer('uiScalePercent', 100);
     return AppConfig(
       username: text('username'),
       password: text('password'),
@@ -142,7 +154,11 @@ class AppConfig {
       imageQuality: integer('imageQuality', 2).clamp(0, 3),
       forcePortrait: boolean('forcePortrait', false),
       autoUpdateCheck: boolean('autoUpdateCheck', true),
+      autoCleanCache: boolean('autoCleanCache', true),
       maxConcurrent: integer('maxConcurrent', 32).clamp(1, 50),
+      uiScalePercent: const <int>[90, 100, 115, 130].contains(savedScale)
+          ? savedScale
+          : 100,
       layoutMode: integer('layoutMode', 0).clamp(0, 3),
       themeMode: integer('themeMode', 0).clamp(0, 2),
       themePreset: integer('themePreset', 0).clamp(0, 2),

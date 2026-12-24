@@ -69,6 +69,39 @@ class ComicPageResult {
   const ComicPageResult({required this.total, required this.items});
 }
 
+/// 收藏夹分组（服务器端的一个收藏夹）。
+@immutable
+class FavoriteFolder {
+  final String folderId;
+  final String name;
+  final List<ComicItem> items;
+
+  const FavoriteFolder({
+    required this.folderId,
+    required this.name,
+    required this.items,
+  });
+
+  int get count => items.length;
+}
+
+/// 收藏夹全部数据：主目录 + 各分组，以及更新时间。
+@immutable
+class FavoriteData {
+  final List<FavoriteFolder> folders;
+  final int total;
+  final int updatedAt;
+
+  const FavoriteData({
+    this.folders = const <FavoriteFolder>[],
+    this.total = 0,
+    this.updatedAt = 0,
+  });
+
+  int get count => folders.fold(0, (sum, folder) => sum + folder.count);
+  bool get isEmpty => folders.every((folder) => folder.items.isEmpty);
+}
+
 @immutable
 class DomainLatency {
   final String domain;

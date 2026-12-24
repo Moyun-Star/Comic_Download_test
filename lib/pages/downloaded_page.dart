@@ -1,12 +1,15 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../app_state.dart';
 import '../services/library_service.dart';
+import '../services/pdf_exporter.dart';
 import '../widgets/comic_widgets.dart';
 import 'author_works_page.dart';
 import 'local_library_pages.dart';
+import 'tag_works_page.dart';
 
 class DownloadedPage extends StatefulWidget {
   final AppState state;
@@ -19,10 +22,14 @@ class DownloadedPage extends StatefulWidget {
 
 class DownloadedPageState extends State<DownloadedPage> {
   final LibraryService _library = LibraryService();
+  late final PdfExporter _pdfExporter = PdfExporter(widget.state.native);
   List<DownloadedComic> _comics = <DownloadedComic>[];
   final Set<String> _selected = <String>{};
   bool _loading = true;
   bool _selectionMode = false;
+  bool _exporting = false;
+  String _exportStatus = '';
+  double? _exportProgress;
   String _error = '';
   late int _layoutMode;
 
@@ -123,6 +130,71 @@ class DownloadedPageState extends State<DownloadedPage> {
     await refresh();
   }
 
+  Future<void> _exportSelectedPdf() async {
+    if (_exporting) return;
+    final selected = _comics
+        .where((comic) => _selected.contains(comic.dirPath))
+        .toList();
+    if (selected.isEmpty) return;
+    final pdfDir = p.join(widget.state.config.value.downloadDir, 'PDF');
+    setState(() {
+      _exporting = true;
+      _exportStatus = '准备导出...';
+      _exportProgress = null;
+    });
+    var exported = 0;
+    final failures = <String>[];
+    try {
+      for (var i = 0; i < selected.length; i++) {
+        final comic = selected[i];
+        if (!mounted) return;
+        setState(() {
+          _exportStatus = '正在导出 ${i + 1}/${selected.length}：${comic.name}';
+          _exportProgress = null;
+        });
+        try {
+          await _pdfExporter.exportComic(
+            comic: comic,
+            library: _library,
+            pdfDir: pdfDir,
+            onProgress: (done, total) {
+              if (!mounted) return;
+              setState(() {
+                _exportStatus = '${comic.name}  $done/$total 页';
+                _exportProgress = total > 0 ? done / total : null;
+              });
+            },
+          );
+          exported++;
+        } catch (e) {
+          failures.add(
+            '${comic.name}: ${e.toString().replaceFirst('PlatformException: ', '')}',
+          );
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _exporting = false;
+        _exportStatus = '';
+        _exportProgress = null;
+      });
+      final message = failures.isEmpty
+          ? '已导出 $exported 部 PDF\n目录: $pdfDir'
+          : '导出完成 $exported 部，失败 ${failures.length} 部\n${failures.join('\n')}';
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted && _exporting) {
+        setState(() {
+          _exporting = false;
+          _exportStatus = '';
+          _exportProgress = null;
+        });
+      }
+    }
+  }
+
   Future<void> _showInfo(DownloadedComic comic) async {
     final info = await _library.readComicInfo(comic);
     if (!mounted) return;
@@ -151,6 +223,15 @@ class DownloadedPageState extends State<DownloadedPage> {
         MaterialPageRoute<void>(
           builder: (_) => AuthorWorksPage(state: widget.state, author: author),
         ),
+      ),
+      onTagSearch: _openTagSearch,
+    );
+  }
+
+  void _openTagSearch(String tag) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TagWorksPage(state: widget.state, tag: tag),
       ),
     );
   }
@@ -205,6 +286,21 @@ class DownloadedPageState extends State<DownloadedPage> {
             ),
           ),
           if (_loading) const LinearProgressIndicator(),
+          if (_exporting) ...[
+            LinearProgressIndicator(value: _exportProgress),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  _exportStatus,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ),
+          ],
           Expanded(child: _buildBody()),
           if (_selectionMode)
             SafeArea(
@@ -221,6 +317,14 @@ class DownloadedPageState extends State<DownloadedPage> {
                         '当前已选中${_selected.length}/${_comics.length}本漫画',
                       ),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: _selected.isEmpty || _exporting
+                          ? null
+                          : _exportSelectedPdf,
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('导出 PDF'),
+                    ),
+                    const SizedBox(width: 8),
                     FilledButton.icon(
                       onPressed: _selected.isEmpty ? null : _deleteSelected,
                       icon: const Icon(Icons.delete_outline),
@@ -281,8 +385,8 @@ class DownloadedPageState extends State<DownloadedPage> {
           child: Row(
             children: [
               SizedBox(
-                width: 64,
-                height: 96,
+                width: 72,
+                height: 100,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: comic.coverPath.isNotEmpty

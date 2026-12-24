@@ -1,0 +1,482 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app_state.dart';
+import '../models/comic_models.dart';
+import '../widgets/comic_widgets.dart';
+import 'album_page.dart';
+
+/// 收藏夹：从服务器同步 JM 收藏，按分组展示并支持批量下载。
+class FavoritesPage extends StatefulWidget {
+  final AppState state;
+
+  const FavoritesPage({super.key, required this.state});
+
+  @override
+  State<FavoritesPage> createState() => _FavoritesPageState();
+}
+
+class _FavoritesPageState extends State<FavoritesPage> {
+  final Set<String> _selected = <String>{};
+  bool _syncing = false;
+  bool _selectionMode = false;
+  bool _removing = false;
+  String _syncMessage = '';
+  late int _layoutMode;
+
+  @override
+  void initState() {
+    super.initState();
+    _layoutMode = ComicLayout.normalize(widget.state.config.value.layoutMode);
+  }
+
+  void _setLayoutMode(int mode) {
+    setState(() => _layoutMode = ComicLayout.normalize(mode));
+    widget.state.config.save(
+      widget.state.config.value.copyWith(layoutMode: mode),
+    );
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _sync() async {
+    if (_syncing) return;
+    setState(() {
+      _syncing = true;
+      _syncMessage = '正在同步收藏夹...';
+    });
+    try {
+      final data = await widget.state.syncFavorites(
+        onProgress: (message) {
+          if (mounted) setState(() => _syncMessage = message);
+        },
+      );
+      _toast('收藏夹已更新，共 ${data.count} 部');
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  void _openComic(ComicItem item) {
+    if (_selectionMode) {
+      _toggle(item);
+      return;
+    }
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => AlbumPage(
+              state: widget.state,
+              albumId: item.albumId,
+              initialItem: item,
+            ),
+          ),
+        )
+        .then((_) {
+          if (mounted) setState(() {});
+        });
+  }
+
+  void _toggle(ComicItem item) {
+    setState(() {
+      if (!_selected.remove(item.albumId)) {
+        _selected.add(item.albumId);
+      }
+    });
+  }
+
+  Future<void> _downloadSelected() async {
+    if (_selected.isEmpty) return;
+    final ids = _selected.toList();
+    setState(() {
+      _selected.clear();
+      _selectionMode = false;
+    });
+    _toast('已加入下载队列：${ids.length} 部');
+    await widget.state.enqueueDownloads(ids);
+  }
+
+  Future<void> _removeSelected() async {
+    if (_selected.isEmpty || _removing) return;
+    final items = <ComicItem>[];
+    for (final folder in widget.state.favorites.data.folders) {
+      for (final item in folder.items) {
+        if (_selected.contains(item.albumId)) items.add(item);
+      }
+    }
+    if (items.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('取消收藏'),
+        content: Text('将从 JM 收藏夹中移除选中的 ${items.length} 部漫画，是否继续？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('移除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _removing = true);
+    try {
+      final failures = await widget.state.removeFavorites(items);
+      if (!mounted) return;
+      final removed = items.length - failures.length;
+      setState(() {
+        _selected.clear();
+        _selectionMode = false;
+      });
+      _toast(
+        failures.isEmpty
+            ? '已取消收藏 $removed 部'
+            : '已取消收藏 $removed 部，失败 ${failures.length} 部\n${failures.join('\n')}',
+      );
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _removing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge(<Listenable>[
+        widget.state.favorites,
+        widget.state.config,
+        widget.state.downloads,
+      ]),
+      builder: (context, _) {
+        final data = widget.state.favorites.data;
+        final allIds = <String>[
+          for (final folder in data.folders)
+            for (final item in folder.items) item.albumId,
+        ];
+        final allSelected =
+            allIds.isNotEmpty && _selected.length == allIds.length;
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text('收藏夹'),
+            actions: [
+              ComicLayoutButton(mode: _layoutMode, onChanged: _setLayoutMode),
+              IconButton(
+                tooltip: '同步收藏夹',
+                onPressed: _syncing ? null : _sync,
+                icon: _syncing
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.sync),
+              ),
+            ],
+          ),
+          body: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Row(
+                  children: [
+                    TextButton.icon(
+                      onPressed: allIds.isEmpty
+                          ? null
+                          : () {
+                              setState(() {
+                                _selectionMode = !_selectionMode;
+                                if (!_selectionMode) _selected.clear();
+                              });
+                            },
+                      icon: Icon(
+                        _selectionMode ? Icons.close : Icons.checklist,
+                      ),
+                      label: Text(_selectionMode ? '取消' : '选择'),
+                    ),
+                    if (_selectionMode) ...[
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            if (allSelected) {
+                              _selected.clear();
+                            } else {
+                              _selected
+                                ..clear()
+                                ..addAll(allIds);
+                            }
+                          });
+                        },
+                        child: Text(allSelected ? '反选' : '全选'),
+                      ),
+                      Text(
+                        '已选 ${_selected.length} 部',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                    const Spacer(),
+                    if (data.count > 0)
+                      Text(
+                        '共 ${data.count} 部',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+              if (_syncing) ...[
+                const LinearProgressIndicator(),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 6,
+                  ),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      _syncMessage,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+              ],
+              Expanded(child: _buildBody(data)),
+              if (_selectionMode)
+                SafeArea(
+                  child: Container(
+                    color: Theme.of(context).colorScheme.surfaceContainer,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text('已选 ${_selected.length} 部')),
+                        TextButton(
+                          onPressed: _selected.isEmpty || _removing
+                              ? null
+                              : _removeSelected,
+                          child: _removing
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('取消收藏'),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          onPressed: _selected.isEmpty
+                              ? null
+                              : _downloadSelected,
+                          icon: const Icon(Icons.download),
+                          label: const Text('下载'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildBody(FavoriteData data) {
+    if (data.folders.isEmpty) {
+      return MessagePanel(
+        icon: Icons.star_border,
+        message:
+            '还没有收藏数据\n'
+            '点击右上角同步按钮，登录后从服务器拉取 JM 收藏夹',
+        actionLabel: _syncing ? null : '更新收藏夹',
+        onAction: _syncing ? null : _sync,
+      );
+    }
+    final visibleFolders = data.folders
+        .where((folder) => folder.items.isNotEmpty)
+        .toList();
+    if (visibleFolders.isEmpty) {
+      return const MessagePanel(
+        icon: Icons.inbox_outlined,
+        message: '收藏夹暂无漫画',
+      );
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      itemCount: visibleFolders.length,
+      itemBuilder: (_, index) => _buildFolder(visibleFolders[index]),
+    );
+  }
+
+  Widget _buildFolder(FavoriteFolder folder) {
+    final theme = Theme.of(context);
+    final name = folder.name.isEmpty ? '默认收藏夹' : folder.name;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+          child: Row(
+            children: [
+              Icon(
+                Icons.folder_special_outlined,
+                size: 16,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${folder.count} 部',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: theme.colorScheme.outline,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (ComicLayout.isList(_layoutMode))
+          ...folder.items.map(_buildListTile)
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = 10.0;
+              final columns = ComicLayout.columns(
+                _layoutMode,
+                constraints.maxWidth,
+              );
+              final width =
+                  (constraints.maxWidth - spacing * (columns - 1)) / columns;
+              return Wrap(
+                spacing: spacing,
+                runSpacing: spacing,
+                children: [
+                  for (final item in folder.items)
+                    SizedBox(
+                      width: width,
+                      height: width / ComicLayout.aspectRatio(_layoutMode),
+                      child: _buildGridCard(item),
+                    ),
+                ],
+              );
+            },
+          ),
+        const SizedBox(height: 6),
+      ],
+    );
+  }
+
+  Widget _buildGridCard(ComicItem item) {
+    final selected = _selected.contains(item.albumId);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ComicCard(
+          client: widget.state.client,
+          item: item,
+          layoutMode: _layoutMode,
+          onTap: () => _openComic(item),
+        ),
+        if (_selectionMode)
+          Positioned(
+            top: 2,
+            right: 2,
+            child: Material(
+              color: Colors.black26,
+              shape: const CircleBorder(),
+              child: Checkbox(
+                value: selected,
+                onChanged: (_) => _toggle(item),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildListTile(ComicItem item) {
+    final selected = _selected.contains(item.albumId);
+    final theme = Theme.of(context);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      color: selected ? theme.colorScheme.primaryContainer : null,
+      margin: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        onTap: () => _openComic(item),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 64,
+                height: 96,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: ComicImage(
+                    client: widget.state.client,
+                    url: item.coverUrl,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'ID: ${item.albumId}'
+                      '${item.author.isEmpty ? '' : '\n${item.author}'}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              if (_selectionMode)
+                Checkbox(
+                  value: selected,
+                  onChanged: (_) => _toggle(item),
+                )
+              else
+                const Icon(Icons.chevron_right),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

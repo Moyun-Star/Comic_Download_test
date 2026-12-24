@@ -58,11 +58,24 @@ class _SettingsPageState extends State<SettingsPage> {
       ..addListener(() {
         if (!_maxConcurrentFocus.hasFocus) _saveMaxConcurrent();
       });
+    widget.state.addListener(_onStateChanged);
+    _loadCacheSize();
+  }
+
+  DateTime _lastCacheLoad = DateTime.now();
+
+  /// 缓存被自动清理后刷新展示的占用大小（限流，避免频繁统计目录）。
+  void _onStateChanged() {
+    if (!mounted) return;
+    final now = DateTime.now();
+    if (now.difference(_lastCacheLoad).inSeconds < 8) return;
+    _lastCacheLoad = now;
     _loadCacheSize();
   }
 
   @override
   void dispose() {
+    widget.state.removeListener(_onStateChanged);
     _username.dispose();
     _password.dispose();
     _downloadDir.dispose();
@@ -564,10 +577,11 @@ class _SettingsPageState extends State<SettingsPage> {
         content: const SingleChildScrollView(
           child: Text(
             '【主页】输入纯数字漫画 ID 或 JM 车牌号，可下载整本或进入章节阅读。\n\n'
-            '【推荐/搜索】浏览排行榜，按作品、作者、标签等搜索，点击卡片查看详情。\n\n'
-            '【已下载】管理本地漫画，支持选择、多选删除和继续阅读。删除会移除漫画文件本体。\n\n'
+            '【推荐/搜索】浏览排行榜，按作品、作者、标签等搜索，点击卡片查看详情；信息卡片中点击作者或标签可直接搜索对应作品。\n\n'
+            '【收藏夹】顶栏星标进入，登录后点击右上角同步按钮拉取 JM 收藏，支持分组预览、批量下载与取消收藏；漫画详情页星标可收藏或取消收藏。\n\n'
+            '【已下载】管理本地漫画，支持选择、多选删除、继续阅读与导出 PDF（保存到下载目录的 PDF 子文件夹）。删除会移除漫画文件本体。\n\n'
             '【阅读历史】点击历史恢复上次章节与页码；清除历史不会删除漫画文件。\n\n'
-            '【阅读器】支持滚动/翻页、右到左、缩放和章节切换。\n\n'
+            '【阅读器】支持滚动/翻页、右到左和章节切换。\n\n'
             '【图片线路】自动测速选择低延迟线路，也可在主页手动切换。\n\n'
             '【下载】建议配置账号密码；取消下载会保留已完成内容，再次下载自动跳过已有图片。',
           ),
@@ -805,6 +819,18 @@ class _SettingsPageState extends State<SettingsPage> {
               (value) => _commitConfig(_config.copyWith(customBgDark: value)),
             ),
           ],
+          _dropdown<int>(
+            label: '界面与字体缩放',
+            value: _config.uiScalePercent,
+            items: const {
+              90: '小 90%',
+              100: '标准 100%',
+              115: '大 115%',
+              130: '特大 130%',
+            },
+            onChanged: (value) =>
+                _config = _config.copyWith(uiScalePercent: value),
+          ),
           _switch(
             '启动时自动检查更新',
             _config.autoUpdateCheck,
@@ -824,6 +850,19 @@ class _SettingsPageState extends State<SettingsPage> {
                   onPressed: _clearCache,
                   child: const Text('清理'),
                 ),
+              ),
+              SwitchListTile(
+                secondary: const Icon(Icons.auto_delete_outlined),
+                title: const Text('自动清理缓存'),
+                subtitle: const Text('启动时与下载完成后清理过期图片缓存，已下载漫画不受影响'),
+                value: _config.autoCleanCache,
+                contentPadding: EdgeInsets.zero,
+                onChanged: (value) {
+                  setState(
+                    () => _config = _config.copyWith(autoCleanCache: value),
+                  );
+                  _commitConfig(_config);
+                },
               ),
               ListTile(
                 leading: const Icon(Icons.system_update_alt),

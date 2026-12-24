@@ -54,6 +54,11 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
   int _dragEdge = 0;
   ScrollMetrics? _lastMetrics;
 
+  /// 缓存滚动模式的列表实例，滚动中刷新页码时不重建列表，避免列表手势被重置。
+  Widget? _cachedScrollList;
+  String? _cachedScrollPhotoId;
+  bool? _cachedScrollBar;
+
   /// 只驱动拖动提示刷新，避免整页重建导致画面闪动。
   final ValueNotifier<int> _pullHintTick = ValueNotifier<int>(0);
 
@@ -75,27 +80,23 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
   void _onReaderPointerDown(PointerDownEvent event) {
     _dragStartY = event.position.dy;
     _dragEdge = 0;
+    // 只有手指按下时就已在章节首/尾，才允许拖动换章；
+    // 避免快速滑动到章末时被误判为下拉/上拉而切换章节。
+    if (_readingMode != 0) return;
+    final metrics = _lastMetrics;
+    if (metrics == null) return;
+    if (metrics.pixels <= metrics.minScrollExtent + 0.5 && _hasPreviousChapter) {
+      _dragEdge = -1;
+    } else if (metrics.pixels >= metrics.maxScrollExtent - 0.5 &&
+        _hasNextChapter) {
+      _dragEdge = 1;
+    }
   }
 
   void _onReaderPointerMove(PointerMoveEvent event) {
     if (_readingMode != 0 || _dragStartY == null) return;
-    final metrics = _lastMetrics;
-    if (metrics == null) return;
+    if (_dragEdge == 0) return;
     final dy = event.position.dy - _dragStartY!;
-    if (_dragEdge == 0) {
-      // 到达章节首/尾并继续向外拖动时才开始累计，避免滚动途中误触。
-      final atTop = metrics.pixels <= metrics.minScrollExtent + 0.5;
-      final atBottom = metrics.pixels >= metrics.maxScrollExtent - 0.5;
-      if (atTop && dy > 0 && _hasPreviousChapter) {
-        _dragEdge = -1;
-      } else if (atBottom && dy < 0 && _hasNextChapter) {
-        _dragEdge = 1;
-      } else {
-        return;
-      }
-      _dragStartY = event.position.dy;
-      return;
-    }
     // 净位移模式：回拖会同步减小，回到起点即取消换章。
     final extent = _dragEdge < 0 ? dy : -dy;
     final direction = extent > 0 ? _dragEdge : 0;
@@ -346,52 +347,49 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
       pageCount - 1,
     );
     return Material(
-      color: const Color(0xF0111111),
-      child: SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 56,
-          child: Row(
-            children: [
-              Expanded(
-                child: Slider(
-                  value: displayPage.toDouble(),
-                  min: 0,
-                  max: pageCount > 1 ? (pageCount - 1).toDouble() : 1,
-                  divisions: pageCount > 1 ? pageCount - 1 : null,
-                  label: '${displayPage + 1}/$pageCount',
-                  onChangeStart: pageCount > 1
-                      ? (_) {
-                          _sliderDragging = true;
-                          _hideUiTimer?.cancel();
-                        }
-                      : null,
-                  onChanged: pageCount > 1
-                      ? (value) {
-                          final target = value.round();
-                          setState(() => _sliderPreviewPage = target);
-                          if (_readingMode == 0) _jumpToPage(target, pageCount);
-                        }
-                      : null,
-                  onChangeEnd: pageCount > 1
-                      ? (value) {
-                          _sliderDragging = false;
-                          _jumpToPage(value.round(), pageCount);
-                          _scheduleHideUi();
-                        }
-                      : null,
-                ),
+      color: const Color(0xB3000000),
+      child: SizedBox(
+        height: 56,
+        child: Row(
+          children: [
+            Expanded(
+              child: Slider(
+                value: displayPage.toDouble(),
+                min: 0,
+                max: pageCount > 1 ? (pageCount - 1).toDouble() : 1,
+                divisions: pageCount > 1 ? pageCount - 1 : null,
+                label: '${displayPage + 1}/$pageCount',
+                onChangeStart: pageCount > 1
+                    ? (_) {
+                        _sliderDragging = true;
+                        _hideUiTimer?.cancel();
+                      }
+                    : null,
+                onChanged: pageCount > 1
+                    ? (value) {
+                        final target = value.round();
+                        setState(() => _sliderPreviewPage = target);
+                        if (_readingMode == 0) _jumpToPage(target, pageCount);
+                      }
+                    : null,
+                onChangeEnd: pageCount > 1
+                    ? (value) {
+                        _sliderDragging = false;
+                        _jumpToPage(value.round(), pageCount);
+                        _scheduleHideUi();
+                      }
+                    : null,
               ),
-              SizedBox(
-                width: 100,
-                child: Text(
-                  '第 ${displayPage + 1} / $pageCount 页',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                ),
+            ),
+            SizedBox(
+              width: 100,
+              child: Text(
+                '第 ${displayPage + 1} / $pageCount 页',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -405,58 +403,6 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
     final hasNext = _chapterIndex < widget.album.episodes.length - 1;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: _readerUiVisible
-          ? AppBar(
-              backgroundColor: Colors.black,
-              foregroundColor: Colors.white,
-              title: Text(
-                '${_episode.title.isEmpty ? '第 ${_episode.index} 话' : _episode.title}'
-                '${pageCount > 0 ? ' · ${_currentPage + 1}/$pageCount' : ''}',
-                style: const TextStyle(fontSize: 15),
-              ),
-              actions: [
-                IconButton(
-                  tooltip: '上一章',
-                  onPressed: hasPrevious && !_loading
-                      ? () => _changeChapter(-1)
-                      : null,
-                  icon: const Icon(Icons.skip_previous),
-                ),
-                IconButton(
-                  tooltip: '章节列表',
-                  onPressed: _showChapters,
-                  icon: const Icon(Icons.list_alt),
-                ),
-                IconButton(
-                  tooltip: _readingMode == 0 ? '切换翻页模式' : '切换滚动模式',
-                  onPressed: pageCount == 0
-                      ? null
-                      : () {
-                          setState(
-                            () => _readingMode = _readingMode == 0 ? 1 : 0,
-                          );
-                          if (_readingMode == 1) {
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              if (mounted && _pageController.hasClients) {
-                                _pageController.jumpToPage(_currentPage);
-                              }
-                            });
-                          }
-                        },
-                  icon: Icon(
-                    _readingMode == 0 ? Icons.auto_stories : Icons.view_stream,
-                  ),
-                ),
-                IconButton(
-                  tooltip: '下一章',
-                  onPressed: hasNext && !_loading
-                      ? () => _changeChapter(1)
-                      : null,
-                  icon: const Icon(Icons.skip_next),
-                ),
-              ],
-            )
-          : null,
       body: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTapUp: _onReaderTap,
@@ -485,12 +431,37 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
                   ),
                 ),
               ),
+            // 菜单栏以半透明浮层覆盖在画面上，避免显示/隐藏时挤压阅读区域。
+            if (_readerUiVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                child: _buildOverlayTopBar(
+                  pageCount,
+                  hasPrevious: hasPrevious,
+                  hasNext: hasNext,
+                ),
+              ),
             if (pageCount > 0 && !_loading && _readerUiVisible)
               Positioned(
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: _buildReaderBottomBar(pageCount),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildReaderBottomBar(pageCount),
+                      if (widget.state.config.value.buttonChapterSwitch)
+                        _buildChapterSwitchBar(
+                          hasPrevious: hasPrevious,
+                          hasNext: hasNext,
+                        ),
+                    ],
+                  ),
+                ),
               )
             else if (pageCount > 0 && !_loading)
               Positioned(
@@ -511,33 +482,96 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
           ],
         ),
       ),
-      bottomNavigationBar:
-          widget.state.config.value.buttonChapterSwitch && _readerUiVisible
-          ? SafeArea(
-              child: Container(
-                color: Colors.black,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TextButton.icon(
-                      onPressed: hasPrevious ? () => _changeChapter(-1) : null,
-                      icon: const Icon(Icons.arrow_back),
-                      label: const Text('上一章'),
-                    ),
-                    TextButton.icon(
-                      onPressed: hasNext ? () => _changeChapter(1) : null,
-                      icon: const Icon(Icons.arrow_forward),
-                      label: const Text('下一章'),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          : null,
+    );
+  }
+
+  /// 半透明顶部菜单，浮在阅读画面上方。
+  Widget _buildOverlayTopBar(
+    int pageCount, {
+    required bool hasPrevious,
+    required bool hasNext,
+  }) {
+    return AppBar(
+      backgroundColor: const Color(0xB3000000),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      foregroundColor: Colors.white,
+      title: Text(
+        '${_episode.title.isEmpty ? '第 ${_episode.index} 话' : _episode.title}'
+        '${pageCount > 0 ? ' · ${_currentPage + 1}/$pageCount' : ''}',
+        style: const TextStyle(fontSize: 15),
+      ),
+      actions: [
+        IconButton(
+          tooltip: '上一章',
+          onPressed: hasPrevious && !_loading
+              ? () => _changeChapter(-1)
+              : null,
+          icon: const Icon(Icons.skip_previous),
+        ),
+        IconButton(
+          tooltip: '章节列表',
+          onPressed: _showChapters,
+          icon: const Icon(Icons.list_alt),
+        ),
+        IconButton(
+          tooltip: _readingMode == 0 ? '切换翻页模式' : '切换滚动模式',
+          onPressed: pageCount == 0
+              ? null
+              : () {
+                  setState(() {
+                    _readingMode = _readingMode == 0 ? 1 : 0;
+                    _cachedScrollList = null;
+                    _cachedScrollPhotoId = null;
+                  });
+                  if (_readingMode == 1) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _pageController.hasClients) {
+                        _pageController.jumpToPage(_currentPage);
+                      }
+                    });
+                  }
+                },
+          icon: Icon(
+            _readingMode == 0 ? Icons.auto_stories : Icons.view_stream,
+          ),
+        ),
+        IconButton(
+          tooltip: '下一章',
+          onPressed: hasNext && !_loading ? () => _changeChapter(1) : null,
+          icon: const Icon(Icons.skip_next),
+        ),
+      ],
+    );
+  }
+
+  /// 半透明底部换章栏，浮在画面上方。
+  Widget _buildChapterSwitchBar({
+    required bool hasPrevious,
+    required bool hasNext,
+  }) {
+    return Material(
+      color: const Color(0xB3000000),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: hasPrevious ? () => _changeChapter(-1) : null,
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('上一章'),
+            ),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              onPressed: hasNext ? () => _changeChapter(1) : null,
+              icon: const Icon(Icons.arrow_forward),
+              label: const Text('下一章'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -572,35 +606,44 @@ class _OnlineReaderPageState extends State<OnlineReaderPage> {
           setState(() => _currentPage = index);
           _saveHistory(index, immediate: true);
         },
-        itemBuilder: (_, index) => InteractiveViewer(
-          maxScale: 4,
-          child: OnlineReaderImage(
-            key: ValueKey('${photo.photoId}_${photo.pageArr[index]}'),
-            state: widget.state,
-            photo: photo,
-            imagePath: photo.pageArr[index],
-            fit: BoxFit.contain,
-          ),
+        itemBuilder: (_, index) => OnlineReaderImage(
+          key: ValueKey('${photo.photoId}_${photo.pageArr[index]}'),
+          state: widget.state,
+          photo: photo,
+          imagePath: photo.pageArr[index],
+          fit: BoxFit.contain,
         ),
       );
     }
-    final list = ScrollablePositionedList.builder(
-      key: ValueKey(photo.photoId),
-      itemScrollController: _itemScrollController,
-      itemPositionsListener: _positionsListener,
-      initialScrollIndex: _currentPage,
-      itemCount: photo.pageArr.length,
-      itemBuilder: (_, index) => OnlineReaderImage(
-        key: ValueKey('${photo.photoId}_${photo.pageArr[index]}'),
-        state: widget.state,
-        photo: photo,
-        imagePath: photo.pageArr[index],
-        fit: BoxFit.fitWidth,
-      ),
+    final showBar = widget.state.config.value.showScrollBar;
+    if (_cachedScrollList == null ||
+        _cachedScrollPhotoId != photo.photoId ||
+        _cachedScrollBar != showBar) {
+      final list = ScrollablePositionedList.builder(
+        key: ValueKey(photo.photoId),
+        itemScrollController: _itemScrollController,
+        itemPositionsListener: _positionsListener,
+        initialScrollIndex: _currentPage,
+        itemCount: photo.pageArr.length,
+        itemBuilder: (_, index) => OnlineReaderImage(
+          key: ValueKey('${photo.photoId}_${photo.pageArr[index]}'),
+          state: widget.state,
+          photo: photo,
+          imagePath: photo.pageArr[index],
+          fit: BoxFit.fitWidth,
+        ),
+      );
+      _cachedScrollList = showBar ? Scrollbar(child: list) : list;
+      _cachedScrollPhotoId = photo.photoId;
+      _cachedScrollBar = showBar;
+    }
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (notification) {
+        _lastMetrics = notification.metrics;
+        return false;
+      },
+      child: _cachedScrollList!,
     );
-    return widget.state.config.value.showScrollBar
-        ? Scrollbar(child: list)
-        : list;
   }
 }
 
@@ -670,8 +713,9 @@ class _OnlineReaderImageState extends State<OnlineReaderImage> {
           );
         }
         if (snapshot.hasError) return _retry(snapshot.error.toString());
-        return const SizedBox(
-          height: 360,
+        // 仅加载占位时使用页面比例，加载完成后按图片原始比例完整显示。
+        return const AspectRatio(
+          aspectRatio: 0.7,
           child: Center(child: CircularProgressIndicator()),
         );
       },

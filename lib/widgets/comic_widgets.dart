@@ -1,4 +1,4 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -401,6 +401,7 @@ Future<void> showComicInfoDialog({
   String description = '',
   Widget? cover,
   ValueChanged<String>? onAuthorSearch,
+  ValueChanged<String>? onTagSearch,
 }) {
   final normalizedAuthor = AuthorLink.normalize(author);
   // 弹窗内容限高，长简介时内部滚动，避免整屏高度挤压按钮。
@@ -481,7 +482,7 @@ Future<void> showComicInfoDialog({
                     runSpacing: 6,
                     children: tags
                         .map(
-                          (tag) => Chip(
+                          (tag) => ActionChip(
                             label: Text(
                               tag,
                               style: const TextStyle(fontSize: 11),
@@ -496,6 +497,12 @@ Future<void> showComicInfoDialog({
                               horizontal: 6,
                               vertical: 2,
                             ),
+                            onPressed: onTagSearch == null
+                                ? null
+                                : () {
+                                    Navigator.pop(dialogContext);
+                                    onTagSearch(tag);
+                                  },
                           ),
                         )
                         .toList(),
@@ -566,8 +573,8 @@ class ComicListTile extends StatelessWidget {
           child: Row(
             children: [
               SizedBox(
-                width: 64,
-                height: 96,
+                width: 72,
+                height: 100,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: ComicImage(client: client, url: item.coverUrl),
@@ -635,6 +642,89 @@ class MessagePanel extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 长文本折叠展示：超过 [maxLines] 行时显示「展开 / 收起」。
+class ExpandableText extends StatefulWidget {
+  final String text;
+  final int maxLines;
+  final TextStyle? style;
+
+  const ExpandableText(
+    this.text, {
+    super.key,
+    this.maxLines = 5,
+    this.style,
+  });
+
+  @override
+  State<ExpandableText> createState() => _ExpandableTextState();
+}
+
+class _ExpandableTextState extends State<ExpandableText> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final style =
+        widget.style ??
+        Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontSize: 14,
+          height: 1.6,
+        );
+    final text = widget.text.trim();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          text: TextSpan(text: text, style: style),
+          maxLines: widget.maxLines,
+          textDirection: Directionality.of(context),
+        )..layout(maxWidth: constraints.maxWidth);
+        if (!painter.didExceedMaxLines) {
+          return Text(text, style: style);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              alignment: Alignment.topCenter,
+              child: Text(
+                text,
+                maxLines: _expanded ? null : widget.maxLines,
+                overflow: _expanded
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  minimumSize: Size.zero,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => setState(() => _expanded = !_expanded),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_expanded ? '收起' : '展开'),
+                    Icon(
+                      _expanded ? Icons.expand_less : Icons.expand_more,
+                      size: 18,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

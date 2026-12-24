@@ -407,6 +407,90 @@ class JmClient {
     return false;
   }
 
+  /// POST 表单并返回原始 JSON（收藏类接口只返回 code，不做 AES 解密）。
+  Future<Map<String, dynamic>> _postForm(
+    String path,
+    Map<String, String> form,
+  ) async {
+    await initialize();
+    final ts = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
+    final token = _md5('$ts$_tokenSecret');
+    Object? lastError;
+    final domains = <String>[
+      _currentApiDomain,
+      ..._apiDomains.where((d) => d != _currentApiDomain),
+    ];
+    for (final domain in domains) {
+      try {
+        final uri = Uri.https(domain, path);
+        final request = await _apiClient
+            .postUrl(uri)
+            .timeout(const Duration(seconds: 20));
+        request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
+        request.headers.set('token', token);
+        request.headers.set('tokenparam', '$ts,$_appVersion');
+        request.headers.set('Accept', 'application/json');
+        request.headers.set(
+          HttpHeaders.contentTypeHeader,
+          'application/x-www-form-urlencoded',
+        );
+        _applyCookies(request);
+        request.write(Uri(queryParameters: form).query);
+        final response = await request.close().timeout(
+          const Duration(seconds: 30),
+        );
+        _storeCookies(response);
+        final body = await utf8.decoder
+            .bind(response)
+            .join()
+            .timeout(const Duration(seconds: 30));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw HttpException('HTTP ${response.statusCode}', uri: uri);
+        }
+        final decoded = jsonDecode(body);
+        if (decoded is! Map) throw Exception('接口 $path 响应格式不正确');
+        _currentApiDomain = domain;
+        return Map<String, dynamic>.from(decoded);
+      } catch (e) {
+        lastError = e;
+        _log('域名 $domain 请求失败: $e');
+      }
+    }
+    throw Exception('所有 API 域名均请求失败: $lastError');
+  }
+
+  /// 移动端 /favorite 是 Toggle 接口：返回实际动作 add / remove。
+  Future<String> _toggleFavorite(String albumId) async {
+    final json = await _postForm('/favorite', <String, String>{'aid': albumId});
+    final status = _asString(json['status']);
+    if (status.isNotEmpty && status != 'ok') {
+      final message = _asString(json['msg']);
+      throw Exception(
+        '收藏操作失败: ${message.isEmpty ? status : message}',
+      );
+    }
+    return _asString(json['type']);
+  }
+
+  /// 明确地把本子设为已收藏 / 未收藏。
+  ///
+  /// 服务端只提供 Toggle，若实际动作与预期不符会自动再次请求回滚，避免状态被误翻转。
+  Future<void> setFavorite(
+    String albumId, {
+    required bool favorite,
+  }) async {
+    final type = await _toggleFavorite(albumId);
+    if (type.isEmpty) return;
+    final nowFavorite = type == 'add';
+    if (nowFavorite == favorite) return;
+    final rollback = await _toggleFavorite(albumId);
+    final restored = (rollback == 'add') == favorite;
+    if (!restored) {
+      throw Exception('收藏状态异常，自动还原失败，请稍后重试');
+    }
+    throw Exception(favorite ? '该漫画已在收藏夹中' : '该漫画不在收藏夹中');
+  }
+
   void _applyCookies(HttpClientRequest request) {
     if (_cookies.isNotEmpty) {
       request.headers.set(
@@ -564,7 +648,7 @@ class JmClient {
   }) async {
     final trimmed = query.trim();
     final json = await _requestJson('/search', <String, String>{
-      'main_tag': '${mainTag == 3 ? 0 : mainTag}',
+      'main_tag': '$mainTag',
       'search_query': trimmed,
       'page': '$page',
       'o': order,
@@ -594,18 +678,7 @@ class JmClient {
         .where((word) => word.isNotEmpty)
         .toList();
     if (keywords.isEmpty) return result;
-    if (mainTag == 3 && result.items.any((item) => item.tags.isNotEmpty)) {
-      final filtered = result.items
-          .where(
-            (item) => keywords.any((keyword) {
-              return item.tags.any(
-                (tag) => tag.toLowerCase().contains(keyword.toLowerCase()),
-              );
-            }),
-          )
-          .toList();
-      result = ComicPageResult(total: result.total, items: filtered);
-    } else if (mainTag == 2) {
+    if (mainTag == 2) {
       final filtered = result.items
           .where(
             (item) => keywords.any((keyword) {
@@ -653,6 +726,128 @@ class JmClient {
       }
     }
     return ComicPageResult(total: _asInt(json['total']), items: items);
+  }
+
+  // ---------------------------------------------------------------- 收藏夹
+
+  /// 收藏夹单页（同时返回自定义收藏夹列表 folder_list）。
+  Future<FavoriteData> favoritePage({
+    int page = 1,
+    String folderId = '0',
+  }) async {
+    final json = await _requestJson('/favorite', <String, String>{
+      'page': '$page',
+      'folder_id': folderId,
+      'o': 'mr',
+    });
+    final items = <ComicItem>[];
+    final rawList = json['list'];
+    if (rawList is List) {
+      for (final raw in rawList) {
+        if (raw is! Map) continue;
+        final id = _asString(raw['id']);
+        if (id.isEmpty) continue;
+        items.add(
+          ComicItem(
+            albumId: id,
+            name: _asString(raw['name']).isEmpty
+                ? 'Unknown'
+                : _asString(raw['name']),
+            author: _asString(raw['author']),
+            coverUrl: getAlbumCoverUrl(id),
+          ),
+        );
+      }
+    }
+    final folders = <FavoriteFolder>[];
+    final rawFolders = json['folder_list'];
+    if (rawFolders is List) {
+      for (final raw in rawFolders) {
+        if (raw is! Map) continue;
+        final fid = _asString(raw['FID'] ?? raw['0']);
+        final name = _asString(raw['name'] ?? raw['2']);
+        folders.add(
+          FavoriteFolder(
+            folderId: fid,
+            name: name,
+            items: const <ComicItem>[],
+          ),
+        );
+      }
+    }
+    return FavoriteData(
+      total: _asInt(json['total'], items.length),
+      folders: <FavoriteFolder>[
+        if (items.isNotEmpty)
+          FavoriteFolder(folderId: folderId, name: '', items: items),
+        ...folders,
+      ],
+    );
+  }
+
+  /// 拉取某个收藏夹的全部页，直到达到 total 或出现空页。
+  Future<List<ComicItem>> _favoriteFolderAll(
+    String folderId,
+    String label,
+    void Function(String message)? onProgress,
+  ) async {
+    final result = <ComicItem>[];
+    var page = 1;
+    var total = 0;
+    while (true) {
+      final data = await favoritePage(page: page, folderId: folderId);
+      if (page == 1) total = data.total;
+      // folder_list 里的分组 items 均为空，实际条目在唯一非空分组里。
+      final items = data.folders
+          .where((folder) => folder.items.isNotEmpty)
+          .expand((folder) => folder.items)
+          .toList();
+      if (items.isEmpty) break;
+      result.addAll(items);
+      if (label.isNotEmpty) {
+        onProgress?.call(
+          '$label：已读取 ${result.length}${total > 0 ? '/$total' : ''} 部',
+        );
+      }
+      if (total > 0 && result.length >= total) break;
+      page++;
+      if (page > 500) break;
+    }
+    return result;
+  }
+
+  /// 拉取全部收藏（默认收藏夹 + 各自定义分组）。
+  Future<FavoriteData> favoriteAll({
+    void Function(String message)? onProgress,
+  }) async {
+    onProgress?.call('正在读取收藏夹列表...');
+    final first = await favoritePage(page: 1, folderId: '0');
+    final customFolders = first.folders
+        .where((folder) => folder.folderId.isNotEmpty && folder.folderId != '0')
+        .toList();
+
+    final groups = <FavoriteFolder>[];
+    final defaultItems = await _favoriteFolderAll('0', '默认收藏夹', onProgress);
+    if (defaultItems.isNotEmpty) {
+      groups.add(
+        FavoriteFolder(folderId: '0', name: '默认收藏夹', items: defaultItems),
+      );
+    }
+    for (final folder in customFolders) {
+      final items = await _favoriteFolderAll(
+        folder.folderId,
+        '「${folder.name}」',
+        onProgress,
+      );
+      groups.add(
+        FavoriteFolder(folderId: folder.folderId, name: folder.name, items: items),
+      );
+    }
+    return FavoriteData(
+      folders: groups,
+      total: groups.fold<int>(0, (sum, group) => sum + group.count),
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   String buildImageUrl(String imageDomain, String photoId, String imgName) {
@@ -776,7 +971,7 @@ class JmClient {
           .cast<File>()
           .toList();
       var total = files.fold<int>(0, (sum, file) => sum + file.lengthSync());
-      if (total <= 200 * 1024 * 1024) return;
+      if (total <= 150 * 1024 * 1024) return;
       files.sort(
         (a, b) => a.lastModifiedSync().compareTo(b.lastModifiedSync()),
       );

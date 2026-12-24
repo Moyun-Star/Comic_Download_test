@@ -2,9 +2,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../models/comic_models.dart';
+import '../widgets/chapter_group_bar.dart';
 import '../widgets/comic_widgets.dart';
 import 'author_works_page.dart';
 import 'online_reader_page.dart';
+import 'tag_works_page.dart';
 
 class AlbumPage extends StatefulWidget {
   final AppState state;
@@ -32,6 +34,8 @@ class _AlbumPageState extends State<AlbumPage> {
   AlbumDetail? _album;
   bool _loading = true;
   bool _readerOpened = false;
+  bool _favoriting = false;
+  int? _selectedGroup;
   String _error = '';
 
   @override
@@ -82,6 +86,60 @@ class _AlbumPageState extends State<AlbumPage> {
     );
   }
 
+  ComicItem _favoriteItem(AlbumDetail album) => ComicItem(
+        albumId: album.albumId,
+        name: album.name,
+        author: album.author,
+        tags: album.tags,
+        coverUrl: widget.state.client.getAlbumCoverUrl(album.albumId),
+      );
+
+  Future<void> _toggleFavorite(AlbumDetail album, bool inFavorites) async {
+    if (_favoriting) return;
+    if (inFavorites) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('取消收藏'),
+          content: Text('将从 JM 收藏夹中移除《${album.name}》，是否继续？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('移除'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    setState(() => _favoriting = true);
+    try {
+      await widget.state.setFavorite(
+        _favoriteItem(album),
+        favorite: !inFavorites,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(inFavorites ? '已取消收藏' : '已加入收藏夹')),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+    } finally {
+      if (mounted) setState(() => _favoriting = false);
+    }
+  }
+
   Future<void> _showInfo(AlbumDetail album) {
     return showComicInfoDialog(
       context: context,
@@ -100,6 +158,15 @@ class _AlbumPageState extends State<AlbumPage> {
           builder: (_) => AuthorWorksPage(state: widget.state, author: author),
         ),
       ),
+      onTagSearch: _openTagSearch,
+    );
+  }
+
+  void _openTagSearch(String tag) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TagWorksPage(state: widget.state, tag: tag),
+      ),
     );
   }
 
@@ -110,6 +177,22 @@ class _AlbumPageState extends State<AlbumPage> {
       appBar: AppBar(
         title: Text(album?.name ?? '漫画详情'),
         actions: [
+          AnimatedBuilder(
+            animation: widget.state.favorites,
+            builder: (context, _) {
+              final current = _album;
+              final inFavorites =
+                  current != null &&
+                  widget.state.favorites.contains(current.albumId);
+              return IconButton(
+                tooltip: inFavorites ? '取消收藏' : '收藏',
+                onPressed: current == null || _favoriting
+                    ? null
+                    : () => _toggleFavorite(current, inFavorites),
+                icon: Icon(inFavorites ? Icons.star : Icons.star_border),
+              );
+            },
+          ),
           IconButton(
             tooltip: '漫画信息',
             onPressed: album == null ? null : () => _showInfo(album),
@@ -143,6 +226,24 @@ class _AlbumPageState extends State<AlbumPage> {
           final history = widget.state.history.items
               .where((item) => item.albumId == album.albumId)
               .firstOrNull;
+          // 章节按位置每 20 章分组（与章节号码无关）。
+          const groupSize = 20;
+          final chapterCount = album.episodes.length;
+          final groupCount = (chapterCount + groupSize - 1) ~/ groupSize;
+          final currentChapterIndex =
+              history != null &&
+                  history.chapterIndex >= 0 &&
+                  history.chapterIndex < chapterCount
+              ? history.chapterIndex
+              : null;
+          final currentGroup = currentChapterIndex == null
+              ? null
+              : currentChapterIndex ~/ groupSize;
+          final selectedGroup = groupCount == 0
+              ? 0
+              : (_selectedGroup ?? currentGroup ?? 0)
+                    .clamp(0, groupCount - 1)
+                    .toInt();
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -230,15 +331,23 @@ class _AlbumPageState extends State<AlbumPage> {
                   spacing: 6,
                   runSpacing: 6,
                   children: album.tags
-                      .map((tag) => Chip(label: Text(tag)))
+                      .map(
+                        (tag) => ActionChip(
+                          label: Text(tag),
+                          onPressed: () => _openTagSearch(tag),
+                        ),
+                      )
                       .toList(),
                 ),
               ],
               if (album.description.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                const Text('简介', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 20),
+                const Text(
+                  '简介',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
                 const SizedBox(height: 6),
-                SelectableText(album.description),
+                ExpandableText(album.description, maxLines: 5),
               ],
               const SizedBox(height: 20),
               Text(
@@ -248,8 +357,24 @@ class _AlbumPageState extends State<AlbumPage> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
+              if (groupCount > 1) ...[
+                const SizedBox(height: 8),
+                ChapterGroupBar(
+                  total: chapterCount,
+                  currentIndex: currentChapterIndex,
+                  selectedGroup: selectedGroup,
+                  onSelected: (group) =>
+                      setState(() => _selectedGroup = group),
+                ),
+              ],
               const SizedBox(height: 6),
-              ...album.episodes.asMap().entries.map((entry) {
+              ...album.episodes.asMap().entries
+                  .where(
+                    (entry) =>
+                        entry.key >= selectedGroup * groupSize &&
+                        entry.key < (selectedGroup + 1) * groupSize,
+                  )
+                  .map((entry) {
                 final index = entry.key;
                 final episode = entry.value;
                 final isLastRead = history?.chapterIndex == index;

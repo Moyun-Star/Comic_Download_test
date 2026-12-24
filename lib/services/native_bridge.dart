@@ -48,6 +48,50 @@ class NativeBridge {
     return await _channel.invokeMethod<int>('getCacheSize') ?? 0;
   }
 
+  /// 用系统 PdfDocument 把图片按顺序合成为 PDF，返回输出路径。
+  Future<String> exportPdf({
+    required List<String> imagePaths,
+    required String outputPath,
+    void Function(int done, int total)? onProgress,
+  }) async {
+    if (onProgress != null) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'pdfExportProgress') {
+          final args = call.arguments;
+          if (args is Map) {
+            onProgress(
+              (args['done'] as num?)?.toInt() ?? 0,
+              (args['total'] as num?)?.toInt() ?? 0,
+            );
+          }
+        }
+        return null;
+      });
+    }
+    try {
+      return await _channel.invokeMethod<String>('exportPdf', {
+            'imagePaths': imagePaths,
+            'outputPath': outputPath,
+          }) ??
+          '';
+    } finally {
+      if (onProgress != null) _channel.setMethodCallHandler(null);
+    }
+  }
+
+  /// 自动清理缓存：删除过期文件并在超限时按最旧优先删减，返回释放的字节数。
+  Future<int> maintainCache({
+    int maxAgeMs = 7 * 24 * 60 * 60 * 1000,
+    int imageMaxBytes = 150 * 1024 * 1024,
+    int coversMaxBytes = 50 * 1024 * 1024,
+  }) async {
+    return await _channel.invokeMethod<int>('maintainCache', <String, dynamic>{
+      'maxAgeMs': maxAgeMs,
+      'imageMaxBytes': imageMaxBytes,
+      'coversMaxBytes': coversMaxBytes,
+    }) ?? 0;
+  }
+
   Future<bool> clearCache() async {
     return await _channel.invokeMethod<bool>('clearCache') ?? false;
   }

@@ -115,11 +115,20 @@ class _HistoryPageState extends State<HistoryPage> {
       animation: widget.state.history,
       builder: (context, _) {
         final items = widget.state.history.items;
+        final theme = Theme.of(context);
+        // 顶栏文字按钮需跟随 AppBar 前景色，默认的主色在主题底色上会发灰。
+        final barForeground =
+            theme.appBarTheme.foregroundColor ?? theme.colorScheme.onSurface;
+        final barButtonStyle = TextButton.styleFrom(
+          foregroundColor: barForeground,
+          disabledForegroundColor: barForeground.withValues(alpha: 0.38),
+        );
         return Scaffold(
           appBar: AppBar(
             title: const Text('阅读历史'),
             actions: [
               TextButton(
+                style: barButtonStyle,
                 onPressed: items.isEmpty
                     ? null
                     : () {
@@ -132,6 +141,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
               if (_selectionMode)
                 TextButton(
+                  style: barButtonStyle,
                   onPressed: () {
                     setState(() {
                       if (_selected.length == items.length) {

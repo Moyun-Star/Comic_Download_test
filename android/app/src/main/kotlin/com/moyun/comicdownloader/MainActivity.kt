@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.Settings
+import android.graphics.pdf.PdfDocument
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -29,6 +30,7 @@ class MainActivity : FlutterActivity() {
     private val executor = Executors.newFixedThreadPool(4)
     private var downloadDirectoryResult: MethodChannel.Result? = null
     private var allFilesAccessResult: MethodChannel.Result? = null
+    private var nativeChannel: MethodChannel? = null
 
     companion object {
         private const val REQUEST_PICK_DOWNLOAD_DIRECTORY = 4102
@@ -38,7 +40,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        nativeChannel = channel
+        channel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getDefaultDownloadDir" -> {
@@ -78,10 +82,48 @@ class MainActivity : FlutterActivity() {
                     "getCacheSize" -> executeAsync(result) {
                         directorySize(cacheDir) + directorySize(File(filesDir, "covers"))
                     }
+                    "maintainCache" -> {
+                        // Dart 侧 int 在 32 位范围内会被编码成 Integer，必须按 Number 读取。
+                        val maxAgeMs = call.argument<Number>("maxAgeMs")?.toLong()
+                            ?: (7L * 24 * 60 * 60 * 1000)
+                        val imageMaxBytes = call.argument<Number>("imageMaxBytes")?.toLong()
+                            ?: (150L * 1024 * 1024)
+                        val coversMaxBytes = call.argument<Number>("coversMaxBytes")?.toLong()
+                            ?: (50L * 1024 * 1024)
+                        executeAsync(result) {
+                            trimDirectory(cacheDir, maxAgeMs, imageMaxBytes) +
+                                trimDirectory(File(filesDir, "covers"), maxAgeMs, coversMaxBytes)
+                        }
+                    }
                     "clearCache" -> executeAsync(result) {
                         clearContents(cacheDir)
                         clearContents(File(filesDir, "covers"))
                         true
+                    }
+                    "exportPdf" -> {
+                        val imagePaths = call.argument<List<String>>("imagePaths") ?: emptyList()
+                        val outputPath = call.argument<String>("outputPath") ?: ""
+                        if (imagePaths.isEmpty() || outputPath.isBlank()) {
+                            result.error("INVALID_ARGS", "图片列表或输出路径为空", null)
+                        } else {
+                            executor.execute {
+                                try {
+                                    exportPdf(imagePaths, outputPath) { done, total ->
+                                        mainHandler.post {
+                                            nativeChannel?.invokeMethod(
+                                                "pdfExportProgress",
+                                                mapOf("done" to done, "total" to total)
+                                            )
+                                        }
+                                    }
+                                    mainHandler.post { result.success(outputPath) }
+                                } catch (e: Throwable) {
+                                    mainHandler.post {
+                                        result.error("PDF_EXPORT", e.message ?: "PDF 导出失败", null)
+                                    }
+                                }
+                            }
+                        }
                     }
                     "startDownloadService" -> {
                         requestNotificationPermission()
@@ -435,6 +477,55 @@ class MainActivity : FlutterActivity() {
         source.recycle()
     }
 
+    /**
+     * 把图片按给定顺序合成单个 PDF：每页大小等于图片像素尺寸（超大图等比缩到 2000px 内），
+     * 每处理一页通过 [onProgress] 回到 Dart 侧显示进度。
+     */
+    private fun exportPdf(
+        imagePaths: List<String>,
+        outputPath: String,
+        onProgress: (Int, Int) -> Unit
+    ) {
+        val document = PdfDocument()
+        try {
+            imagePaths.forEachIndexed { index, path ->
+                val bitmap = try {
+                    BitmapFactory.decodeFile(path)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (bitmap != null) {
+                    var drawBitmap = bitmap
+                    val maxDim = 2000f
+                    val longest = maxOf(bitmap.width, bitmap.height).toFloat()
+                    if (longest > maxDim) {
+                        val scale = maxDim / longest
+                        val width = (bitmap.width * scale).toInt().coerceAtLeast(1)
+                        val height = (bitmap.height * scale).toInt().coerceAtLeast(1)
+                        drawBitmap = Bitmap.createScaledBitmap(bitmap, width, height, true)
+                    }
+                    val pageInfo = PdfDocument.PageInfo
+                        .Builder(drawBitmap.width, drawBitmap.height, index + 1)
+                        .create()
+                    val page = document.startPage(pageInfo)
+                    page.canvas.drawBitmap(drawBitmap, 0f, 0f, null)
+                    document.finishPage(page)
+                    if (drawBitmap !== bitmap) drawBitmap.recycle()
+                    bitmap.recycle()
+                }
+                onProgress(index + 1, imagePaths.size)
+            }
+            val output = File(outputPath)
+            output.parentFile?.mkdirs()
+            FileOutputStream(output).use { stream ->
+                document.writeTo(stream)
+                stream.flush()
+            }
+        } finally {
+            document.close()
+        }
+    }
+
     private fun descramble(source: Bitmap, num: Int): Bitmap {
         val width = source.width
         val height = source.height
@@ -469,6 +560,57 @@ class MainActivity : FlutterActivity() {
     private fun clearContents(dir: File) {
         if (!dir.exists()) return
         dir.listFiles()?.forEach { it.deleteRecursively() }
+    }
+
+    /**
+     * 自动清理缓存：先删除超过 [maxAgeMs] 的旧文件，若剩余体积仍超过 [maxBytes]
+     * 则按最后修改时间从旧到新继续删除，直到降到上限的 60%。返回释放的字节数。
+     */
+    private fun trimDirectory(dir: File, maxAgeMs: Long, maxBytes: Long): Long {
+        if (!dir.exists()) return 0L
+        val now = System.currentTimeMillis()
+        val files = mutableListOf<File>()
+        collectFiles(dir, files)
+        var freed = 0L
+        val survivors = mutableListOf<File>()
+        for (file in files) {
+            if (now - file.lastModified() > maxAgeMs) {
+                val length = file.length()
+                if (file.delete()) freed += length
+            } else {
+                survivors.add(file)
+            }
+        }
+        var total = survivors.sumOf { it.length() }
+        if (total > maxBytes) {
+            val target = maxBytes * 3 / 5
+            survivors.sortBy { it.lastModified() }
+            for (file in survivors) {
+                if (total <= target) break
+                val length = file.length()
+                if (file.delete()) {
+                    total -= length
+                    freed += length
+                }
+            }
+        }
+        deleteEmptySubdirs(dir)
+        return freed
+    }
+
+    private fun collectFiles(dir: File, out: MutableList<File>) {
+        dir.listFiles()?.forEach { file ->
+            if (file.isDirectory) collectFiles(file, out) else out.add(file)
+        }
+    }
+
+    private fun deleteEmptySubdirs(dir: File) {
+        dir.listFiles()?.forEach { file ->
+            if (file.isDirectory) {
+                deleteEmptySubdirs(file)
+                if (file.listFiles()?.isEmpty() == true) file.delete()
+            }
+        }
     }
 
     override fun onDestroy() {
