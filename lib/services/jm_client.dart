@@ -12,6 +12,7 @@ import '../models/comic_models.dart';
 class JmClient {
   // 域名列表与 jmcomic 2.7.16 的 JmModuleConfig 保持一致。
   static const _verifiedApiDomains = <String>[
+    'www.cdnbtd.net',
     'www.cdnutc.cc',
     'www.cdnutc.me',
     'www.cdngwc.net',
@@ -596,6 +597,77 @@ class JmClient {
     _albumCache[albumId] = album;
     _log('获取本子详情: $name, 章节数: ${finalEpisodes.length}');
     return album;
+  }
+
+  /// 获取本子评论（`/ajax/forum_more`，与 jmcomic 的 album_pagination 一致）。
+  /// 获取本子评论（与 jmcomic 的 album_pagination 一致：GET /forum）。
+  Future<AlbumCommentPage> getAlbumComments(
+    String albumId, {
+    int page = 1,
+    int pageSize = 10,
+  }) async {
+    final json = await _requestJson('/forum', <String, String>{
+      'mode': 'all',
+      'page': '$page',
+      'aid': albumId,
+    });
+    final rawList = json['list'];
+    final comments = <AlbumComment>[];
+    if (rawList is List) {
+      for (final item in rawList) {
+        if (item is Map) comments.add(_parseComment(item));
+      }
+    }
+    final total = _asInt(json['total']);
+    final hasMore = total > 0
+        ? page * pageSize < total
+        : comments.length >= pageSize;
+    return AlbumCommentPage(
+      total: total > 0 ? total : comments.length,
+      comments: comments,
+      hasMore: hasMore,
+    );
+  }
+
+  AlbumComment _parseComment(Map<dynamic, dynamic> raw) {
+    final replies = <AlbumComment>[];
+    final rawReplies = raw['replys'] ?? raw['replies'];
+    if (rawReplies is List) {
+      for (final reply in rawReplies) {
+        if (reply is Map) replies.add(_parseComment(reply));
+      }
+    }
+    // is_spoiler 为布尔或 1/2/true；只有 spoiler 字段时，值 2 才表示剧透。
+    final rawSpoiler = raw['is_spoiler'];
+    final isSpoiler = rawSpoiler == null
+        ? '${raw['spoiler']}' == '2'
+        : const <String>{'1', '2', 'true'}.contains('$rawSpoiler'.toLowerCase());
+    return AlbumComment(
+      commentId: _asString(raw['CID'] ?? raw['cid'] ?? raw['comment_id']),
+      nickname: _asString(raw['nickname'] ?? raw['username']),
+      content: _stripCommentHtml(_asString(raw['content'])),
+      time: _asString(raw['addtime'] ?? raw['created_at']),
+      likes: _asInt(raw['likes'] ?? raw['like_count']),
+      isSpoiler: isSpoiler,
+      replies: replies,
+    );
+  }
+
+  /// 评论正文是 HTML 片段，去掉标签并还原常见实体。
+  static String _stripCommentHtml(String html) {
+    var text = html.replaceAll(
+      RegExp(r'<br\s*/?>', caseSensitive: false),
+      '\n',
+    );
+    text = text.replaceAll(RegExp(r'<[^>]+>'), '');
+    return text
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'")
+        .trim();
   }
 
   Future<PhotoDetail> getPhotoDetail(String photoId) async {

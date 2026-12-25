@@ -838,64 +838,72 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ]),
         Card(
-          child: Column(
-            children: [
-              ListTile(
-                leading: const Icon(Icons.cleaning_services_outlined),
-                title: const Text('缓存管理'),
-                subtitle: Text(
-                  '缓存大小：${_cacheBytes == null ? '计算中...' : _formatBytes(_cacheBytes!)}',
-                ),
-                trailing: TextButton(
-                  onPressed: _clearCache,
-                  child: const Text('清理'),
-                ),
-              ),
-              SwitchListTile(
-                secondary: const Icon(Icons.auto_delete_outlined),
-                title: const Text('自动清理缓存'),
-                subtitle: const Text('启动时与下载完成后清理过期图片缓存，已下载漫画不受影响'),
-                value: _config.autoCleanCache,
-                contentPadding: EdgeInsets.zero,
-                onChanged: (value) {
-                  setState(
-                    () => _config = _config.copyWith(autoCleanCache: value),
-                  );
-                  _commitConfig(_config);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.system_update_alt),
-                title: const Text('检查更新'),
-                subtitle: Text('当前版本 $displayVersion'),
-                trailing: _checkingUpdate
-                    ? const SizedBox(
-                        width: 22,
-                        height: 22,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.chevron_right),
-                onTap: _checkingUpdate ? null : _checkUpdate,
-              ),
-              ListTile(
-                leading: const Icon(Icons.help_outline),
-                title: const Text('使用帮助'),
-                onTap: _showHelp,
-              ),
-              if (testSourceRepositoryUrl.isNotEmpty)
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
                 ListTile(
-                  leading: const Icon(Icons.code),
-                  title: const Text('源代码'),
-                  subtitle: const Text('查看测试版 GitHub 源码仓库'),
-                  onTap: _showSourceCode,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.cleaning_services_outlined),
+                  title: const Text('缓存管理'),
+                  subtitle: Text(
+                    '缓存大小：${_cacheBytes == null ? '计算中...' : _formatBytes(_cacheBytes!)}',
+                  ),
+                  trailing: TextButton(
+                    onPressed: _clearCache,
+                    child: const Text('清理'),
+                  ),
                 ),
-              ListTile(
-                leading: const Icon(Icons.gavel_outlined),
-                title: const Text('开源许可 GPL-3.0'),
-                subtitle: const Text('查看许可证全文'),
-                onTap: _showLicense,
-              ),
-            ],
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: const Icon(Icons.auto_delete_outlined),
+                  title: const Text('自动清理缓存'),
+                  subtitle: const Text('启动时与下载完成后清理过期图片缓存，已下载漫画不受影响'),
+                  value: _config.autoCleanCache,
+                  onChanged: (value) {
+                    setState(
+                      () => _config = _config.copyWith(autoCleanCache: value),
+                    );
+                    _commitConfig(_config);
+                  },
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.system_update_alt),
+                  title: const Text('检查更新'),
+                  subtitle: Text('当前版本 $displayVersion'),
+                  trailing: _checkingUpdate
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.chevron_right),
+                  onTap: _checkingUpdate ? null : _checkUpdate,
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.help_outline),
+                  title: const Text('使用帮助'),
+                  onTap: _showHelp,
+                ),
+                if (testSourceRepositoryUrl.isNotEmpty)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.code),
+                    title: const Text('源代码'),
+                    subtitle: const Text('查看测试版 GitHub 源码仓库'),
+                    onTap: _showSourceCode,
+                  ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.gavel_outlined),
+                  title: const Text('开源许可 GPL-3.0'),
+                  subtitle: const Text('查看许可证全文'),
+                  onTap: _showLicense,
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -926,6 +934,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return SwitchListTile(
       title: Text(title),
       value: value,
+      // 所在卡片已统一留 16 内边距，这里不再叠加，避免与其他选项错位。
       contentPadding: EdgeInsets.zero,
       onChanged: (changed) {
         onChanged(changed);

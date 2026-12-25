@@ -108,3 +108,39 @@ class DomainLatency {
   final int latencyMs;
   const DomainLatency({required this.domain, required this.latencyMs});
 }
+
+/// 本子评论（含嵌套回复）。
+@immutable
+class AlbumComment {
+  final String commentId;
+  final String nickname;
+  final String content;
+  final String time;
+  final int likes;
+  final bool isSpoiler;
+  final List<AlbumComment> replies;
+
+  const AlbumComment({
+    required this.commentId,
+    this.nickname = '',
+    this.content = '',
+    this.time = '',
+    this.likes = 0,
+    this.isSpoiler = false,
+    this.replies = const <AlbumComment>[],
+  });
+}
+
+/// 一页评论数据。
+@immutable
+class AlbumCommentPage {
+  final int total;
+  final List<AlbumComment> comments;
+  final bool hasMore;
+
+  const AlbumCommentPage({
+    required this.total,
+    required this.comments,
+    this.hasMore = false,
+  });
+}

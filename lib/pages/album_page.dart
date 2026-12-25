@@ -36,6 +36,7 @@ class _AlbumPageState extends State<AlbumPage> {
   bool _readerOpened = false;
   bool _favoriting = false;
   int? _selectedGroup;
+  int _detailTab = 0;
   String _error = '';
 
   @override
@@ -247,161 +248,230 @@ class _AlbumPageState extends State<AlbumPage> {
           return ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 132,
-                    height: 184,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: ComicImage(
-                        client: widget.state.client,
-                        url: coverUrl,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          album.name,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text('ID: ${album.albumId}'),
-                        if (album.author.isNotEmpty)
-                          AuthorLink(
-                            author: album.author,
-                            onSearch: (author) => Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => AuthorWorksPage(
-                                  state: widget.state,
-                                  author: author,
-                                ),
+              // 封面、名称、作者、编号、简介、标签收进同一张信息卡，排版更紧凑统一。
+              Card(
+                margin: EdgeInsets.zero,
+                clipBehavior: Clip.antiAlias,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 124,
+                            height: 172,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: ComicImage(
+                                client: widget.state.client,
+                                url: coverUrl,
                               ),
                             ),
                           ),
-                        Text('章节: ${album.episodes.length}'),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          onPressed: widget.state.downloads.isDownloading
-                              ? null
-                              : () {
-                                  widget.state.downloads.start(album.albumId);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('已加入下载，可在主页查看进度'),
-                                    ),
-                                  );
-                                },
-                          icon: const Icon(Icons.download),
-                          label: const Text('下载整本'),
-                        ),
-                        if (history != null)
-                          TextButton.icon(
-                            onPressed: () => _openReader(
-                              history.chapterIndex,
-                              history.pageIndex,
-                            ),
-                            icon: const Icon(Icons.history),
-                            label: Text(
-                              '继续 ${history.chapterTitle} · 第${history.pageIndex + 1}页',
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  album.name,
+                                  style: const TextStyle(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                    height: 1.3,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                if (album.author.isNotEmpty)
+                                  AuthorLink(
+                                    author: album.author,
+                                    onSearch: (author) =>
+                                        Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => AuthorWorksPage(
+                                              state: widget.state,
+                                              author: author,
+                                            ),
+                                          ),
+                                        ),
+                                  ),
+                                Text(
+                                  '编号: ${album.albumId}',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                Text(
+                                  '共 ${album.episodes.length} 章',
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                                const SizedBox(height: 10),
+                                FilledButton.tonalIcon(
+                                  onPressed:
+                                      widget.state.downloads.isDownloading
+                                      ? null
+                                      : () {
+                                          widget.state.downloads.start(
+                                            album.albumId,
+                                          );
+                                          ScaffoldMessenger.of(
+                                            context,
+                                          ).showSnackBar(
+                                            const SnackBar(
+                                              content: Text(
+                                                '已加入下载，可在主页查看进度',
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                  icon: const Icon(Icons.download, size: 18),
+                                  label: const Text('下载整本'),
+                                ),
+                              ],
                             ),
                           ),
+                        ],
+                      ),
+                      if (widget.state.downloads.comicId == album.albumId &&
+                          widget.state.downloads.phase != '空闲') ...[
+                        const SizedBox(height: 12),
+                        LinearProgressIndicator(
+                          value: widget.state.downloads.progress,
+                        ),
+                        Text(
+                          widget.state.downloads.phase,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
                       ],
-                    ),
+                      if (album.tags.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: album.tags
+                              .map(
+                                (tag) => ActionChip(
+                                  label: Text(tag),
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _openTagSearch(tag),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
+                      if (album.description.isNotEmpty) ...[
+                        const Divider(height: 22),
+                        const Text(
+                          '简介',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        ExpandableText(album.description, maxLines: 5),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              // 章节列表与评论是两套独立功能，用分段按钮切换。
+              SegmentedButton<int>(
+                segments: const <ButtonSegment<int>>[
+                  ButtonSegment<int>(
+                    value: 0,
+                    label: Text('章节列表'),
+                    icon: Icon(Icons.menu_book_outlined, size: 18),
+                  ),
+                  ButtonSegment<int>(
+                    value: 1,
+                    label: Text('评论'),
+                    icon: Icon(Icons.forum_outlined, size: 18),
                   ),
                 ],
+                selected: <int>{_detailTab},
+                showSelectedIcon: false,
+                onSelectionChanged: (value) =>
+                    setState(() => _detailTab = value.first),
               ),
-              if (widget.state.downloads.comicId == album.albumId &&
-                  widget.state.downloads.phase != '空闲') ...[
-                const SizedBox(height: 12),
-                LinearProgressIndicator(value: widget.state.downloads.progress),
-                Text(widget.state.downloads.phase),
-              ],
-              if (album.tags.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: album.tags
-                      .map(
-                        (tag) => ActionChip(
-                          label: Text(tag),
-                          onPressed: () => _openTagSearch(tag),
-                        ),
-                      )
-                      .toList(),
-                ),
-              ],
-              if (album.description.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                const Text(
-                  '简介',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                ExpandableText(album.description, maxLines: 5),
-              ],
-              const SizedBox(height: 20),
-              Text(
-                '章节列表（${album.episodes.length}）',
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              if (groupCount > 1) ...[
-                const SizedBox(height: 8),
-                ChapterGroupBar(
-                  total: chapterCount,
-                  currentIndex: currentChapterIndex,
-                  selectedGroup: selectedGroup,
-                  onSelected: (group) =>
-                      setState(() => _selectedGroup = group),
-                ),
-              ],
-              const SizedBox(height: 6),
-              ...album.episodes.asMap().entries
-                  .where(
-                    (entry) =>
-                        entry.key >= selectedGroup * groupSize &&
-                        entry.key < (selectedGroup + 1) * groupSize,
-                  )
-                  .map((entry) {
-                final index = entry.key;
-                final episode = entry.value;
-                final isLastRead = history?.chapterIndex == index;
-                return Card(
-                  margin: const EdgeInsets.symmetric(vertical: 3),
-                  color: isLastRead
-                      ? Theme.of(context).colorScheme.primaryContainer
-                      : null,
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      child: Text(
-                        episode.index,
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ),
-                    title: Text(
-                      episode.title.isEmpty
-                          ? '第 ${episode.index} 话'
-                          : episode.title,
-                    ),
-                    subtitle: Text('章节 ID: ${episode.photoId}'),
-                    trailing: const Icon(Icons.menu_book_outlined),
-                    onTap: () => _openReader(index),
+              const SizedBox(height: 10),
+              if (_detailTab == 1)
+                AlbumCommentSection(
+                  client: widget.state.client,
+                  albumId: album.albumId,
+                )
+              else ...[
+                if (groupCount > 1) ...[
+                  ChapterGroupBar(
+                    total: chapterCount,
+                    currentIndex: currentChapterIndex,
+                    selectedGroup: selectedGroup,
+                    onSelected: (group) =>
+                        setState(() => _selectedGroup = group),
                   ),
-                );
-              }),
+                  const SizedBox(height: 8),
+                ],
+                ...album.episodes.asMap().entries
+                    .where(
+                      (entry) =>
+                          entry.key >= selectedGroup * groupSize &&
+                          entry.key < (selectedGroup + 1) * groupSize,
+                    )
+                    .map((entry) {
+                  final index = entry.key;
+                  final episode = entry.value;
+                  final isLastRead = history?.chapterIndex == index;
+                  return Card(
+                    margin: const EdgeInsets.symmetric(vertical: 3),
+                    color: isLastRead
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : null,
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        child: Text(
+                          episode.index,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                      title: Text(
+                        episode.title.isEmpty
+                            ? '第 ${episode.index} 话'
+                            : episode.title,
+                      ),
+                      subtitle: Text('章节 ID: ${episode.photoId}'),
+                      trailing: const Icon(Icons.menu_book_outlined),
+                      onTap: () => _openReader(index),
+                    ),
+                  );
+                }),
+              ],
+              // 给右下角固定的阅读按钮留出空间。
+              const SizedBox(height: 88),
             ],
+          );
+        },
+      ),
+      // 阅读按钮固定在右下角，切换章节/评论时位置不变。
+      floatingActionButton: AnimatedBuilder(
+        animation: widget.state,
+        builder: (context, _) {
+          final current = _album;
+          if (current == null || current.episodes.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          final history = widget.state.history.items
+              .where((item) => item.albumId == current.albumId)
+              .firstOrNull;
+          return FloatingActionButton.extended(
+            onPressed: () => history == null
+                ? _openReader(0)
+                : _openReader(history.chapterIndex, history.pageIndex),
+            icon: Icon(
+              history == null ? Icons.play_arrow : Icons.play_circle_outline,
+            ),
+            label: Text(history == null ? '开始阅读' : '继续阅读'),
           );
         },
       ),

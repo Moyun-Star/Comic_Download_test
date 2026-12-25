@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -725,6 +725,300 @@ class _ExpandableTextState extends State<ExpandableText> {
           ],
         );
       },
+    );
+  }
+}
+
+/// 漫画评论区：分页拉取 JM 评论（`/ajax/forum_more`），支持「加载更多」。
+class AlbumCommentSection extends StatefulWidget {
+  final JmClient client;
+  final String albumId;
+
+  const AlbumCommentSection({
+    super.key,
+    required this.client,
+    required this.albumId,
+  });
+
+  @override
+  State<AlbumCommentSection> createState() => _AlbumCommentSectionState();
+}
+
+class _AlbumCommentSectionState extends State<AlbumCommentSection> {
+  /// 接口每页固定返回 10 条评论。
+  static const int _pageSize = 10;
+
+  List<AlbumComment> _comments = const <AlbumComment>[];
+  int _total = 0;
+  int _page = 1;
+  bool _loading = false;
+  String _error = '';
+
+  int get _pageCount => _total <= 0 ? 1 : (_total + _pageSize - 1) ~/ _pageSize;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(1);
+  }
+
+  @override
+  void didUpdateWidget(covariant AlbumCommentSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.albumId != widget.albumId) _load(1);
+  }
+
+  Future<void> _load(int page) async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final result = await widget.client.getAlbumComments(
+        widget.albumId,
+        page: page,
+        pageSize: _pageSize,
+      );
+      if (!mounted) return;
+      setState(() {
+        _page = page;
+        _total = result.total;
+        _comments = result.comments;
+        _error = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _comments = const <AlbumComment>[];
+        _error = e.toString().replaceFirst('Exception: ', '');
+      });
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final bodySmall = Theme.of(context).textTheme.bodySmall;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              '评论${_total > 0 ? '（$_total）' : ''}',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (_loading && _comments.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Center(
+              child: SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            ),
+          )
+        else if (_error.isNotEmpty)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _error,
+                  style: bodySmall?.copyWith(color: scheme.error),
+                ),
+              ),
+              TextButton(
+                onPressed: () => _load(_page),
+                child: const Text('重试'),
+              ),
+            ],
+          )
+        else if (_comments.isEmpty)
+          Text('暂无评论', style: bodySmall?.copyWith(color: scheme.outline))
+        else ...[
+          ..._comments.map(_buildTile),
+          // 翻页：接口每页 10 条，页内切换不累加。
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              TextButton.icon(
+                onPressed: _loading || _page <= 1
+                    ? null
+                    : () => _load(_page - 1),
+                icon: const Icon(Icons.chevron_left, size: 18),
+                label: const Text('上一页'),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  '$_page / $_pageCount',
+                  style: bodySmall?.copyWith(color: scheme.outline),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _loading || _page >= _pageCount
+                    ? null
+                    : () => _load(_page + 1),
+                icon: const Icon(Icons.chevron_right, size: 18),
+                label: const Text('下一页'),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTile(AlbumComment comment) {
+    final scheme = Theme.of(context).colorScheme;
+    final nickname = comment.nickname.trim().isEmpty
+        ? '匿名'
+        : comment.nickname.trim();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(
+            radius: 17,
+            backgroundColor: scheme.primaryContainer,
+            child: Text(
+              nickname.substring(0, 1),
+              style: TextStyle(fontSize: 14, color: scheme.onPrimaryContainer),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        nickname,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (comment.isSpoiler) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.errorContainer,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '剧透',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: scheme.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (comment.time.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      comment.time,
+                      style: TextStyle(fontSize: 11, color: scheme.outline),
+                    ),
+                  ),
+                const SizedBox(height: 4),
+                SelectableText(
+                  comment.content,
+                  style: const TextStyle(fontSize: 13.5, height: 1.5),
+                ),
+                if (comment.likes > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.thumb_up_alt_outlined,
+                          size: 13,
+                          color: scheme.outline,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${comment.likes}',
+                          style: TextStyle(fontSize: 11, color: scheme.outline),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (comment.replies.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ...comment.replies.map(_buildReply),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildReply(AlbumComment reply) {
+    final scheme = Theme.of(context).colorScheme;
+    final nickname = reply.nickname.trim().isEmpty
+        ? '匿名'
+        : reply.nickname.trim();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          CircleAvatar(
+            radius: 11,
+            backgroundColor: scheme.surfaceContainerHighest,
+            child: Text(
+              nickname.substring(0, 1),
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  nickname,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                SelectableText(
+                  reply.content,
+                  style: const TextStyle(fontSize: 12.5, height: 1.45),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

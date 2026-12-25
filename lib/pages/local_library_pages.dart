@@ -36,6 +36,7 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
   String _description = '';
   bool _loading = true;
   int? _selectedGroup;
+  int _detailTab = 0;
   String _error = '';
 
   @override
@@ -187,169 +188,222 @@ class _LocalChaptersPageState extends State<LocalChaptersPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                width: 132,
-                height: 184,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: hasCover
-                      ? Image.file(
-                          File(coverPath),
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => const ColoredBox(
-                            color: Colors.black12,
-                            child: Icon(Icons.book_outlined),
-                          ),
-                        )
-                      : const ColoredBox(
-                          color: Colors.black12,
-                          child: Icon(Icons.book_outlined),
+          // 封面、名称、作者、编号、简介、标签统一收进信息卡。
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 124,
+                        height: 172,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: hasCover
+                              ? Image.file(
+                                  File(coverPath),
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) => const ColoredBox(
+                                    color: Colors.black12,
+                                    child: Icon(Icons.book_outlined),
+                                  ),
+                                )
+                              : const ColoredBox(
+                                  color: Colors.black12,
+                                  child: Icon(Icons.book_outlined),
+                                ),
                         ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.comic.name,
-                      style: const TextStyle(
-                        fontSize: 20,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.comic.name,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                                height: 1.3,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            if (widget.comic.author.isNotEmpty)
+                              AuthorLink(
+                                author: widget.comic.author,
+                                onSearch: (author) => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => AuthorWorksPage(
+                                      state: widget.state,
+                                      author: author,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            Text(
+                              '编号: ${widget.comic.albumId}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                            Text(
+                              '共 $chapterCount 章 · $pageCount 页',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_tags.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _tags
+                          .map(
+                            (tag) => ActionChip(
+                              label: Text(tag),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () => _openTagSearch(tag),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ],
+                  if (_description.isNotEmpty) ...[
+                    const Divider(height: 22),
+                    const Text(
+                      '简介',
+                      style: TextStyle(
+                        fontSize: 15,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    Text('ID: ${widget.comic.albumId}'),
-                    if (widget.comic.author.isNotEmpty)
-                      AuthorLink(
-                        author: widget.comic.author,
-                        onSearch: (author) => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => AuthorWorksPage(
-                              state: widget.state,
-                              author: author,
-                            ),
-                          ),
-                        ),
-                      ),
-                    Text('章节: $chapterCount'),
-                    Text('页数: $pageCount'),
-                    if (continueChapter != null)
-                      TextButton.icon(
-                        onPressed: () => _openReader(
-                          history.chapterIndex,
-                          history.pageIndex.clamp(
-                            0,
-                            continueChapter.pageCount - 1,
-                          ),
-                        ),
-                        icon: const Icon(Icons.history),
-                        label: Text(
-                          '继续 ${continueChapter.name} · 第${history!.pageIndex + 1}页',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
+                    const SizedBox(height: 6),
+                    ExpandableText(_description, maxLines: 5),
                   ],
-                ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          // 章节列表与评论互不影响，用分段按钮切换。
+          SegmentedButton<int>(
+            segments: const <ButtonSegment<int>>[
+              ButtonSegment<int>(
+                value: 0,
+                label: Text('章节列表'),
+                icon: Icon(Icons.menu_book_outlined, size: 18),
+              ),
+              ButtonSegment<int>(
+                value: 1,
+                label: Text('评论'),
+                icon: Icon(Icons.forum_outlined, size: 18),
               ),
             ],
+            selected: <int>{_detailTab},
+            showSelectedIcon: false,
+            onSelectionChanged: (value) =>
+                setState(() => _detailTab = value.first),
           ),
-          if (_tags.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: _tags
-                  .map(
-                    (tag) => ActionChip(
-                      label: Text(tag),
-                      onPressed: () => _openTagSearch(tag),
-                    ),
-                  )
-                  .toList(),
-            ),
-          ],
-          if (_description.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            const Text(
-              '简介',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            ExpandableText(_description, maxLines: 5),
-          ],
-          const SizedBox(height: 20),
-          Text(
-            '章节列表（$chapterCount）',
-            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-          ),
-          if (!_loading && groupCount > 1) ...[
-            const SizedBox(height: 8),
-            ChapterGroupBar(
-              total: chapterTotal,
-              currentIndex: currentChapterIndex,
-              selectedGroup: selectedGroup,
-              onSelected: (group) => setState(() => _selectedGroup = group),
-            ),
-          ],
-          const SizedBox(height: 6),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
+          const SizedBox(height: 10),
+          if (_detailTab == 1)
+            AlbumCommentSection(
+              client: widget.state.client,
+              albumId: widget.comic.albumId,
             )
-          else if (_error.isNotEmpty)
-            MessagePanel(
-              icon: Icons.folder_off,
-              message: _error,
-              actionLabel: '重试',
-              onAction: _loadChapters,
-            )
-          else if (_chapters.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: Text('暂无本地章节')),
-            )
-          else
-            ..._chapters.asMap().entries
-                .where(
-                  (entry) =>
-                      entry.key >= selectedGroup * groupSize &&
-                      entry.key < (selectedGroup + 1) * groupSize,
-                )
-                .map((entry) {
-              final index = entry.key;
-              final chapter = entry.value;
-              final isLastRead = history?.chapterIndex == index;
-              final pageIndex = index == widget.initialChapterIndex
-                  ? widget.initialPageIndex
-                  : 0;
-              return Card(
-                margin: const EdgeInsets.symmetric(vertical: 3),
-                color: isLastRead
-                    ? Theme.of(context).colorScheme.primaryContainer
-                    : null,
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Text(
-                      '${index + 1}',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                  title: Text(chapter.name),
-                  subtitle: Text('${chapter.pageCount} 页'),
-                  trailing: const Icon(Icons.menu_book_outlined),
-                  onTap: () => _openReader(index, pageIndex),
+          else ...[
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_error.isNotEmpty)
+              MessagePanel(
+                icon: Icons.folder_off,
+                message: _error,
+                actionLabel: '重试',
+                onAction: _loadChapters,
+              )
+            else if (_chapters.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: Text('暂无本地章节')),
+              )
+            else ...[
+              if (groupCount > 1) ...[
+                ChapterGroupBar(
+                  total: chapterTotal,
+                  currentIndex: currentChapterIndex,
+                  selectedGroup: selectedGroup,
+                  onSelected: (group) => setState(() => _selectedGroup = group),
                 ),
-              );
-            }),
+                const SizedBox(height: 8),
+              ],
+              ..._chapters.asMap().entries
+                  .where(
+                    (entry) =>
+                        entry.key >= selectedGroup * groupSize &&
+                        entry.key < (selectedGroup + 1) * groupSize,
+                  )
+                  .map((entry) {
+                final index = entry.key;
+                final chapter = entry.value;
+                final isLastRead = history?.chapterIndex == index;
+                final pageIndex = index == widget.initialChapterIndex
+                    ? widget.initialPageIndex
+                    : 0;
+                return Card(
+                  margin: const EdgeInsets.symmetric(vertical: 3),
+                  color: isLastRead
+                      ? Theme.of(context).colorScheme.primaryContainer
+                      : null,
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      child: Text(
+                        '${index + 1}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    title: Text(chapter.name),
+                    subtitle: Text('${chapter.pageCount} 页'),
+                    trailing: const Icon(Icons.menu_book_outlined),
+                    onTap: () => _openReader(index, pageIndex),
+                  ),
+                );
+              }),
+            ],
+          ],
+          // 给右下角固定的阅读按钮留出空间。
+          const SizedBox(height: 88),
         ],
       ),
+      // 阅读按钮固定在右下角，切换章节/评论时位置不变。
+      floatingActionButton: _chapters.isEmpty
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => continueChapter == null
+                  ? _openReader(
+                      0,
+                      widget.initialPageIndex.clamp(
+                        0,
+                        _chapters.first.pageCount > 0
+                            ? _chapters.first.pageCount - 1
+                            : 0,
+                      ),
+                    )
+                  : _openReader(
+                      history!.chapterIndex,
+                      history.pageIndex.clamp(0, continueChapter.pageCount - 1),
+                    ),
+              icon: const Icon(Icons.play_circle_outline),
+              label: Text(continueChapter == null ? '开始阅读' : '继续阅读'),
+            ),
     );
   }
 }
