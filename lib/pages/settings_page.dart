@@ -356,7 +356,9 @@ class _SettingsPageState extends State<SettingsPage> {
             const Text('已检查以下目录：'),
             const SizedBox(height: 6),
             if (roots.isEmpty) const Text('（没有可读取的旧版目录）'),
-            ...roots.map((path) => Text('· $path', style: const TextStyle(fontSize: 12))),
+            ...roots.map(
+              (path) => Text('· $path', style: const TextStyle(fontSize: 12)),
+            ),
             const SizedBox(height: 12),
             const Text(
               '如果旧版漫画保存在其他位置，可手动选择该文件夹进行导入。',
@@ -412,7 +414,10 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 6),
               Text('$preview$rest', style: const TextStyle(fontSize: 12)),
               const SizedBox(height: 12),
-              Text('目标目录：${_config.downloadDir}', style: const TextStyle(fontSize: 12)),
+              Text(
+                '目标目录：${_config.downloadDir}',
+                style: const TextStyle(fontSize: 12),
+              ),
               const SizedBox(height: 8),
               const Text(
                 '迁移会把图片移动到新目录结构（章节加 001_ 前缀），并补全缺失的封面与作者信息；'
@@ -443,39 +448,46 @@ class _SettingsPageState extends State<SettingsPage> {
     List<LegacyAlbum> albums,
   ) async {
     setState(() => _migrating = true);
-    final progress = ValueNotifier<({int done, int total, String text})>(
-      (done: 0, total: albums.length, text: '正在准备迁移...'),
-    );
-    BuildContext? dialogContext;
-    unawaited(showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        dialogContext = ctx;
-        return AlertDialog(
-          title: const Text('正在迁移'),
-          content: ValueListenableBuilder<({int done, int total, String text})>(
-            valueListenable: progress,
-            builder: (_, value, _) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LinearProgressIndicator(
-                  value: value.total == 0 ? null : value.done / value.total,
-                ),
-                const SizedBox(height: 12),
-                Text(value.text),
-                const SizedBox(height: 4),
-                Text(
-                  '${value.done}/${value.total}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+    final progress = ValueNotifier<({int done, int total, String text})>((
+      done: 0,
+      total: albums.length,
+      text: '正在准备迁移...',
     ));
+    BuildContext? dialogContext;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          dialogContext = ctx;
+          return AlertDialog(
+            title: const Text('正在迁移'),
+            content:
+                ValueListenableBuilder<({int done, int total, String text})>(
+                  valueListenable: progress,
+                  builder: (_, value, _) => Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      LinearProgressIndicator(
+                        value: value.total == 0
+                            ? null
+                            : value.done / value.total,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(value.text),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${value.done}/${value.total}',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+          );
+        },
+      ),
+    );
 
     void closeProgress() {
       final ctx = dialogContext;
@@ -524,7 +536,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  /// 仅测试通道提供：展示 GPL-3.0 源码仓库地址，支持复制与跳转。
+  /// 展示 GPL-3.0 源码仓库地址，支持复制与跳转（测试/正式通道各自指向自己的库）。
   Future<void> _showSourceCode() async {
     await showDialog<void>(
       context: context,
@@ -535,12 +547,12 @@ class _SettingsPageState extends State<SettingsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              '本应用遵循 GPL-3.0 协议开源。测试版源码托管在 GitHub，可自由查看、克隆并按协议再分发。',
+              '本应用遵循 GPL-3.0 协议开源，源码可自由查看、克隆并按协议再分发。',
               style: TextStyle(fontSize: 13),
             ),
             const SizedBox(height: 12),
             SelectableText(
-              testSourceRepositoryUrl,
+              sourceRepositoryUrl,
               style: const TextStyle(fontSize: 12),
             ),
           ],
@@ -548,9 +560,7 @@ class _SettingsPageState extends State<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () async {
-              await Clipboard.setData(
-                const ClipboardData(text: testSourceRepositoryUrl),
-              );
+              await Clipboard.setData(ClipboardData(text: sourceRepositoryUrl));
               if (dialogContext.mounted) Navigator.pop(dialogContext);
               _message('源码地址已复制');
             },
@@ -558,7 +568,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           FilledButton.icon(
             onPressed: () => launchUrl(
-              Uri.parse(testSourceRepositoryUrl),
+              Uri.parse(sourceRepositoryUrl),
               mode: LaunchMode.externalApplication,
             ),
             icon: const Icon(Icons.open_in_new, size: 18),
@@ -646,7 +656,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ]),
-        _section('下载', [
+        _section('下载与存储', [
           TextField(
             controller: _downloadDir,
             focusNode: _downloadDirFocus,
@@ -742,6 +752,31 @@ class _SettingsPageState extends State<SettingsPage> {
             style: TextStyle(fontSize: 12),
           ),
         ]),
+        _section('缓存', [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.cleaning_services_outlined),
+            title: const Text('占用空间'),
+            subtitle: Text(
+              '封面、在线阅读与临时缓存：${_cacheBytes == null ? '计算中...' : _formatBytes(_cacheBytes!)}',
+            ),
+            trailing: TextButton(
+              onPressed: _clearCache,
+              child: const Text('清理'),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.auto_delete_outlined),
+            title: const Text('自动清理缓存'),
+            subtitle: const Text('启动时与下载完成后清理过期图片缓存，已下载漫画不受影响'),
+            value: _config.autoCleanCache,
+            onChanged: (value) {
+              setState(() => _config = _config.copyWith(autoCleanCache: value));
+              _commitConfig(_config);
+            },
+          ),
+        ]),
         _section('阅读', [
           _dropdown<int>(
             label: '默认阅读模式',
@@ -777,13 +812,8 @@ class _SettingsPageState extends State<SettingsPage> {
             _config.forcePortrait,
             (value) => _config = _config.copyWith(forcePortrait: value),
           ),
-          _switch(
-            '主页显示阅读历史按钮',
-            _config.showHistoryButton,
-            (value) => _config = _config.copyWith(showHistoryButton: value),
-          ),
         ]),
-        _section('外观与更新', [
+        _section('外观与显示', [
           _dropdown<int>(
             label: '显示模式',
             value: _config.themeMode,
@@ -820,8 +850,14 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
           _dropdown<int>(
+            label: '默认漫画显示形式',
+            value: _config.layoutMode,
+            items: const {0: '大卡片', 1: '中卡片', 2: '小卡片', 3: '列表'},
+            onChanged: (value) => _config = _config.copyWith(layoutMode: value),
+          ),
+          _dropdown<int>(
             label: '界面与字体缩放',
-            value: _config.customScale ? 0 : _config.uiScalePercent,
+            value: _config.customScale ? 0 : _config.presetScalePercent,
             items: const {
               90: '小 90%',
               100: '标准 100%',
@@ -836,8 +872,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 _commitConfig(
                   _config.copyWith(
                     customScale: false,
-                    uiScalePercent: value,
-                    fontScalePercent: value,
+                    presetScalePercent: value,
                   ),
                 );
               }
@@ -857,93 +892,75 @@ class _SettingsPageState extends State<SettingsPage> {
                   _commitConfig(_config.copyWith(fontScalePercent: value)),
             ),
           ],
-          _dropdown<int>(
-            label: '默认漫画显示形式',
-            value: _config.layoutMode,
-            items: const {
-              0: '大卡片',
-              1: '中卡片',
-              2: '小卡片',
-              3: '列表',
-            },
-            onChanged: (value) =>
-                _config = _config.copyWith(layoutMode: value),
-          ),
           _switch(
-            '启动时自动检查更新',
-            _config.autoUpdateCheck,
-            (value) => _config = _config.copyWith(autoUpdateCheck: value),
+            '主页显示阅读历史按钮',
+            _config.showHistoryButton,
+            (value) => _config = _config.copyWith(showHistoryButton: value),
           ),
         ]),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.cleaning_services_outlined),
-                  title: const Text('缓存管理'),
-                  subtitle: Text(
-                    '缓存大小：${_cacheBytes == null ? '计算中...' : _formatBytes(_cacheBytes!)}',
-                  ),
-                  trailing: TextButton(
-                    onPressed: _clearCache,
-                    child: const Text('清理'),
-                  ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  secondary: const Icon(Icons.auto_delete_outlined),
-                  title: const Text('自动清理缓存'),
-                  subtitle: const Text('启动时与下载完成后清理过期图片缓存，已下载漫画不受影响'),
-                  value: _config.autoCleanCache,
-                  onChanged: (value) {
-                    setState(
-                      () => _config = _config.copyWith(autoCleanCache: value),
-                    );
-                    _commitConfig(_config);
-                  },
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.system_update_alt),
-                  title: const Text('检查更新'),
-                  subtitle: Text('当前版本 $displayVersion'),
-                  trailing: _checkingUpdate
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.chevron_right),
-                  onTap: _checkingUpdate ? null : _checkUpdate,
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.help_outline),
-                  title: const Text('使用帮助'),
-                  onTap: _showHelp,
-                ),
-                if (testSourceRepositoryUrl.isNotEmpty)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.code),
-                    title: const Text('源代码'),
-                    subtitle: const Text('查看测试版 GitHub 源码仓库'),
-                    onTap: _showSourceCode,
-                  ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.gavel_outlined),
-                  title: const Text('开源许可 GPL-3.0'),
-                  subtitle: const Text('查看许可证全文'),
-                  onTap: _showLicense,
-                ),
-              ],
+        _section('更新与关于', [
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            secondary: const Icon(Icons.update_outlined),
+            title: const Text('启动时自动检查更新'),
+            subtitle: const Text('有新版本时在启动后弹出更新提示'),
+            value: _config.autoUpdateCheck,
+            onChanged: (value) {
+              setState(
+                () => _config = _config.copyWith(autoUpdateCheck: value),
+              );
+              _commitConfig(_config);
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.system_update_alt),
+            title: const Text('检查更新'),
+            subtitle: Text('当前版本 $displayVersion'),
+            trailing: _checkingUpdate
+                ? const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right),
+            onTap: _checkingUpdate ? null : _checkUpdate,
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.home_outlined),
+            title: const Text('回家的路'),
+            subtitle: const Text('打开禁漫天堂官方发布页'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => launchUrl(
+              Uri.parse('https://jmcomicui.net/'),
+              mode: LaunchMode.externalApplication,
             ),
           ),
-        ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.help_outline),
+            title: const Text('使用帮助'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _showHelp,
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.code),
+            title: const Text('源代码'),
+            subtitle: Text(sourceRepositorySubtitle),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _showSourceCode,
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.gavel_outlined),
+            title: const Text('开源许可 GPL-3.0'),
+            subtitle: const Text('查看许可证全文'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _showLicense,
+          ),
+        ]),
       ],
     );
   }
@@ -1231,8 +1248,9 @@ class _ScaleSliderState extends State<_ScaleSlider> {
   static const int _max = 150;
 
   late double _current = widget.value.toDouble();
-  late final TextEditingController _controller =
-      TextEditingController(text: '${widget.value}');
+  late final TextEditingController _controller = TextEditingController(
+    text: '${widget.value}',
+  );
 
   @override
   void didUpdateWidget(covariant _ScaleSlider oldWidget) {
@@ -1292,7 +1310,9 @@ class _ScaleSliderState extends State<_ScaleSlider> {
                       _apply(int.tryParse(text.trim()) ?? widget.value),
                   onTapOutside: (_) {
                     FocusScope.of(context).unfocus();
-                    _apply(int.tryParse(_controller.text.trim()) ?? widget.value);
+                    _apply(
+                      int.tryParse(_controller.text.trim()) ?? widget.value,
+                    );
                   },
                 ),
               ),

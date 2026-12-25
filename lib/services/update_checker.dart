@@ -45,10 +45,14 @@ const String updateChannel = String.fromEnvironment(
   defaultValue: 'production',
 );
 
-/// 测试通道的源码仓库；正式通道留空，确保正式包里没有该入口与地址。
-const String testSourceRepositoryUrl = updateChannel == 'test'
+/// 源码仓库：测试通道指向 GitHub 测试源码库，正式通道指向 Gitee 正式源码库。
+const String sourceRepositoryUrl = updateChannel == 'test'
     ? 'https://github.com/Moyun-Star/Comic_Download_test'
-    : '';
+    : 'https://gitee.com/moyun_star/comic-downloader';
+
+/// 设置页「源代码」入口的副标题，随通道切换。
+String get sourceRepositorySubtitle =>
+    updateChannel == 'test' ? '查看测试版 GitHub 源码仓库' : '查看正式版 Gitee 源码仓库';
 
 const String _productionVersionJson =
     'https://gitee.com/moyun_star/comic-downloader-update/raw/master/version.json';

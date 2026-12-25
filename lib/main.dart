@@ -90,8 +90,15 @@ class _ComicDownloaderAppState extends State<ComicDownloaderApp> {
           builder: (context, child) {
             final media = MediaQuery.of(context);
             // 界面缩放：整体放大/缩小；字体缩放：只放大/缩小文字。
-            final uiScale = (config.uiScalePercent / 100).clamp(0.5, 1.5);
-            final fontScale = (config.fontScalePercent / 100).clamp(0.5, 1.5);
+            final preset = config.presetScalePercent;
+            final uiPercent = config.customScale
+                ? config.uiScalePercent
+                : preset;
+            final fontPercent = config.customScale
+                ? config.fontScalePercent
+                : preset;
+            final uiScale = (uiPercent / 100).clamp(0.5, 1.5);
+            final fontScale = (fontPercent / 100).clamp(0.5, 1.5);
             final scaled = MediaQuery(
               data: media.copyWith(
                 size: media.size / uiScale,
@@ -211,7 +218,14 @@ class _MainShellState extends State<MainShell> {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: widget.state.config,
-      builder: (context, _) => Scaffold(
+      // 返回键规则：非主页标签先回主页，主页再按一次才退出程序。
+      builder: (context, _) => PopScope(
+        canPop: _index == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop || !mounted) return;
+          setState(() => _index = 0);
+        },
+        child: Scaffold(
         appBar: AppBar(
           title: Text(_titles[_index]),
           actions: [
@@ -270,6 +284,7 @@ class _MainShellState extends State<MainShell> {
               label: '设置',
             ),
           ],
+        ),
         ),
       ),
     );
