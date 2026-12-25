@@ -753,7 +753,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   color: theme.colorScheme.primary,
                 ),
                 const SizedBox(width: 6),
-                Flexible(
+                Expanded(
                   child: Text(
                     name,
                     maxLines: 1,
@@ -772,28 +772,38 @@ class _FavoritesPageState extends State<FavoritesPage> {
                     color: theme.colorScheme.outline,
                   ),
                 ),
-                if (editable) ...[
-                  const Spacer(),
-                  PopupMenuButton<String>(
-                    tooltip: '收藏夹操作',
-                    icon: const Icon(Icons.more_horiz, size: 18),
-                    padding: EdgeInsets.zero,
-                    onSelected: (value) {
-                      if (value == 'rename') {
-                        _renameFolder(folder);
-                      } else if (value == 'delete') {
-                        _deleteFolder(folder);
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem<String>(
-                        value: 'rename',
-                        child: Text('重命名'),
-                      ),
-                      PopupMenuItem<String>(value: 'delete', child: Text('删除')),
-                    ],
-                  ),
-                ],
+                // 固定宽度的尾部槽位，保证「三个点」始终贴最右侧。
+                SizedBox(
+                  width: 36,
+                  height: 32,
+                  child: editable
+                      ? Align(
+                          alignment: Alignment.centerRight,
+                          child: PopupMenuButton<String>(
+                            tooltip: '收藏夹操作',
+                            icon: const Icon(Icons.more_horiz, size: 18),
+                            padding: EdgeInsets.zero,
+                            onSelected: (value) {
+                              if (value == 'rename') {
+                                _renameFolder(folder);
+                              } else if (value == 'delete') {
+                                _deleteFolder(folder);
+                              }
+                            },
+                            itemBuilder: (_) => const [
+                              PopupMenuItem<String>(
+                                value: 'rename',
+                                child: Text('重命名'),
+                              ),
+                              PopupMenuItem<String>(
+                                value: 'delete',
+                                child: Text('删除'),
+                              ),
+                            ],
+                          ),
+                        )
+                      : null,
+                ),
               ],
             ),
           ),
