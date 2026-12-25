@@ -854,6 +854,40 @@ class _FavoritesPageState extends State<FavoritesPage> {
     );
   }
 
+  /// 卡片形态的选择标记：尺寸随大/中/小卡片同步变化，统一半透明底让勾选状态清晰可见。
+  Widget _selectionMark(bool selected, ComicItem item) {
+    final double size = switch (ComicLayout.normalize(_layoutMode)) {
+      ComicLayout.large => 28,
+      ComicLayout.small => 18,
+      _ => 23,
+    };
+    return Semantics(
+      label: '选择',
+      checked: selected,
+      button: true,
+      child: GestureDetector(
+        onTap: () => _toggle(item),
+        child: Container(
+          width: size,
+          height: size,
+          decoration: BoxDecoration(
+            color: selected
+                ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.85)
+                : Colors.black.withValues(alpha: 0.45),
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: Colors.white.withValues(alpha: 0.9),
+              width: size / 14,
+            ),
+          ),
+          child: selected
+              ? Icon(Icons.check, size: size * 0.7, color: Colors.white)
+              : null,
+        ),
+      ),
+    );
+  }
+
   Widget _buildGridCard(ComicItem item) {
     final selected = _selected.contains(item.albumId);
     final downloaded = _downloaded.containsKey(item.albumId);
@@ -887,16 +921,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
           ),
         if (_selectionMode)
           Positioned(
-            top: 2,
-            right: 2,
-            child: Material(
-              color: Colors.black26,
-              shape: const CircleBorder(),
-              child: Checkbox(
-                value: selected,
-                onChanged: (_) => _toggle(item),
-              ),
-            ),
+            top: 4,
+            right: 4,
+            child: _selectionMark(selected, item),
           ),
       ],
     );
