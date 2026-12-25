@@ -117,6 +117,12 @@ class _AlbumPageState extends State<AlbumPage> {
   /// 收藏按钮：未收藏时选择目标收藏夹，已收藏时可移除或移动到其他收藏夹。
   Future<void> _toggleFavorite(AlbumDetail album, bool inFavorites) async {
     if (_favoriting) return;
+    // 未配置账号或离线时不允许改动收藏夹，只提示原因。
+    final blocked = widget.state.favoriteWriteBlockedReason;
+    if (blocked != null) {
+      _toast(blocked);
+      return;
+    }
     final currentFolderId = widget.state.favorites.folderIdOf(album.albumId);
     var folders = widget.state.favorites.data.folders
         .where((folder) => folder.name.isNotEmpty)
@@ -220,14 +226,18 @@ class _AlbumPageState extends State<AlbumPage> {
         title: Text(album?.name ?? '漫画详情'),
         actions: [
           AnimatedBuilder(
-            animation: widget.state.favorites,
+            animation: Listenable.merge(<Listenable>[
+              widget.state,
+              widget.state.favorites,
+            ]),
             builder: (context, _) {
               final current = _album;
               final inFavorites =
                   current != null &&
                   widget.state.favorites.contains(current.albumId);
+              final blocked = widget.state.favoriteWriteBlockedReason;
               return IconButton(
-                tooltip: inFavorites ? '取消收藏' : '收藏',
+                tooltip: blocked ?? (inFavorites ? '取消收藏' : '收藏'),
                 onPressed: current == null || _favoriting
                     ? null
                     : () => _toggleFavorite(current, inFavorites),

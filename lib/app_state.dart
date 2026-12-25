@@ -122,23 +122,85 @@ class AppState extends ChangeNotifier {
       throw Exception('请先在设置中填写账号密码，收藏夹需要登录后同步');
     }
     onProgress?.call('正在登录...');
-    if (!await client.login(account.username, account.password)) {
-      throw Exception('登录失败，请检查账号密码');
+    try {
+      if (!await client.login(account.username, account.password)) {
+        throw Exception('登录失败，请检查账号密码');
+      }
+      final data = await client.favoriteAll(onProgress: onProgress);
+      await favorites.save(data);
+      favoritesDirty = false;
+      _setNetworkOk(true);
+      addLog('收藏夹同步完成：共 ${data.count} 部');
+      return data;
+    } catch (e) {
+      _noteError(e);
+      rethrow;
     }
-    final data = await client.favoriteAll(onProgress: onProgress);
-    await favorites.save(data);
-    favoritesDirty = false;
-    addLog('收藏夹同步完成：共 ${data.count} 部');
-    return data;
+  }
+
+  /// 是否已配置账号密码（收藏夹读写都依赖登录）。
+  bool get hasAccount =>
+      config.value.username.trim().isNotEmpty &&
+      config.value.password.trim().isNotEmpty;
+
+  /// 最近一次联网是否成功；收藏类操作失败后置 false，成功后恢复。
+  bool networkOk = true;
+
+  /// 收藏夹写操作的拦截原因，返回 null 表示允许修改。
+  String? get favoriteWriteBlockedReason {
+    if (!hasAccount) return '请先在设置中填写账号密码，收藏夹需登录后才能修改';
+    if (!networkOk) return '当前没有网络连接，无法修改收藏夹';
+    return null;
+  }
+
+  void _setNetworkOk(bool value) {
+    if (networkOk == value) return;
+    networkOk = value;
+    notifyListeners();
+  }
+
+  static bool _isNetworkError(Object error) {
+    final text = error.toString();
+    return text.contains('SocketException') ||
+        text.contains('Failed host lookup') ||
+        text.contains('所有 API 域名均请求失败') ||
+        text.contains('TimeoutException') ||
+        text.contains('Connection');
+  }
+
+  void _noteError(Object error) {
+    if (_isNetworkError(error)) _setNetworkOk(false);
+  }
+
+  /// 收藏夹写操作必须登录且有网络，否则直接拦截，不发请求也不改本地缓存。
+  void _ensureFavoriteWritable() {
+    final reason = favoriteWriteBlockedReason;
+    if (reason != null) throw Exception(reason);
   }
 
   Future<void> _ensureLoggedIn() async {
+    _ensureFavoriteWritable();
     final account = config.value;
-    if (account.username.trim().isEmpty) {
-      throw Exception('请先在设置中填写账号密码，收藏需要登录');
+    try {
+      if (!await client.login(account.username, account.password)) {
+        throw Exception('登录失败，请检查账号密码');
+      }
+      _setNetworkOk(true);
+    } catch (e) {
+      _noteError(e);
+      rethrow;
     }
-    if (!await client.login(account.username, account.password)) {
-      throw Exception('登录失败，请检查账号密码');
+  }
+
+  /// 执行收藏夹写请求，并维护网络可用状态。
+  Future<T> _write<T>(Future<T> Function() action) async {
+    try {
+      final value = await action();
+      _setNetworkOk(true);
+      return value;
+    } catch (e) {
+      _noteError(e);
+      rethrow;
     }
   }
 
@@ -151,7 +213,7 @@ class AppState extends ChangeNotifier {
       throw Exception('该漫画不在收藏夹中');
     }
     await _ensureLoggedIn();
-    await client.setFavorite(item.albumId, favorite: favorite);
+    await _write(() => client.setFavorite(item.albumId, favorite: favorite));
     favoritesDirty = true;
     if (favorite) {
       await favorites.addComic(item);
@@ -170,7 +232,7 @@ class AppState extends ChangeNotifier {
 
   /// 重新拉取收藏夹分组结构（不重新拉取条目），并写回本地缓存。
   Future<List<FavoriteFolder>> _reloadFavoriteFolders() async {
-    final folders = await client.favoriteFolders();
+    final folders = await _write(client.favoriteFolders);
     await favorites.syncFolders(folders);
     return favorites.data.folders
         .where((folder) => folder.name.isNotEmpty)
@@ -186,14 +248,14 @@ class AppState extends ChangeNotifier {
   /// 新建收藏夹，返回刷新后的分组列表（服务端不返回新夹 FID）。
   Future<List<FavoriteFolder>> createFavoriteFolder(String name) async {
     await _ensureLoggedIn();
-    await client.createFavoriteFolder(name);
+    await _write(() => client.createFavoriteFolder(name));
     addLog('已新建收藏夹：$name');
     return _reloadFavoriteFolders();
   }
 
   Future<void> renameFavoriteFolder(String folderId, String name) async {
     await _ensureLoggedIn();
-    await client.renameFavoriteFolder(folderId, name);
+    await _write(() => client.renameFavoriteFolder(folderId, name));
     await favorites.renameFolder(folderId, name);
     addLog('收藏夹已改名：$name');
   }
@@ -201,7 +263,7 @@ class AppState extends ChangeNotifier {
   /// 删除收藏夹（服务端要求夹内为空）。
   Future<void> deleteFavoriteFolder(FavoriteFolder folder) async {
     await _ensureLoggedIn();
-    await client.deleteFavoriteFolder(folder.folderId);
+    await _write(() => client.deleteFavoriteFolder(folder.folderId));
     await favorites.removeFolder(folder.folderId);
     addLog('已删除收藏夹：${folder.name}');
   }
@@ -212,11 +274,11 @@ class AppState extends ChangeNotifier {
     String targetFolderId,
   ) async {
     await _ensureLoggedIn();
-    if (targetFolderId == '0') {
-      await client.moveFavoriteToDefault(albumId);
-    } else {
-      await client.moveFavoriteAlbum(albumId, targetFolderId);
-    }
+    await _write(
+      () => targetFolderId == '0'
+          ? client.moveFavoriteToDefault(albumId)
+          : client.moveFavoriteAlbum(albumId, targetFolderId),
+    );
     await favorites.moveComic(albumId, targetFolderId);
     favoritesDirty = true;
     addLog('已移动收藏：JM$albumId');
@@ -229,13 +291,13 @@ class AppState extends ChangeNotifier {
       return;
     }
     await _ensureLoggedIn();
-    await client.setFavorite(item.albumId, favorite: true);
+    await _write(() => client.setFavorite(item.albumId, favorite: true));
     await favorites.addComic(item);
     favoritesDirty = true;
     addLog('已加入收藏夹：JM${item.albumId}');
     if (folderId.isNotEmpty && folderId != '0') {
       try {
-        await client.moveFavoriteAlbum(item.albumId, folderId);
+        await _write(() => client.moveFavoriteAlbum(item.albumId, folderId));
         await favorites.moveComic(item.albumId, folderId);
       } catch (e) {
         throw Exception(
@@ -254,7 +316,7 @@ class AppState extends ChangeNotifier {
     var removed = 0;
     for (final item in items) {
       try {
-        await client.setFavorite(item.albumId, favorite: false);
+        await _write(() => client.setFavorite(item.albumId, favorite: false));
         await favorites.removeComic(item.albumId);
         removed++;
       } catch (e) {

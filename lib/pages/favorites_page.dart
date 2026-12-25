@@ -139,6 +139,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
 
   Future<void> _removeSelected() async {
     if (_selected.isEmpty || _removing) return;
+    if (_blockedByWriteGuard()) return;
     final items = <ComicItem>[];
     for (final folder in widget.state.favorites.data.folders) {
       for (final item in folder.items) {
@@ -201,7 +202,16 @@ class _FavoritesPageState extends State<FavoritesPage> {
     }
   }
 
+  /// 写操作统一入口：未配置账号或离线时直接提示，不进入任何流程。
+  bool _blockedByWriteGuard() {
+    final reason = widget.state.favoriteWriteBlockedReason;
+    if (reason == null) return false;
+    _toast(reason);
+    return true;
+  }
+
   Future<void> _createFolder() async {
+    if (_blockedByWriteGuard()) return;
     final name = await showFavoriteFolderNameDialog(context, title: '新建收藏夹');
     if (name == null) return;
     try {
@@ -214,6 +224,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
   }
 
   Future<void> _renameFolder(FavoriteFolder folder) async {
+    if (_blockedByWriteGuard()) return;
     final name = await showFavoriteFolderNameDialog(
       context,
       title: '重命名收藏夹',
@@ -231,6 +242,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
   }
 
   Future<void> _deleteFolder(FavoriteFolder folder) async {
+    if (_blockedByWriteGuard()) return;
     if (folder.count > 0) {
       _toast('「${folder.name}」还有 ${folder.count} 部漫画，请先移动或移除后再删除');
       return;
@@ -265,6 +277,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
   /// 把选中的漫画移动到指定收藏夹（目标选「默认收藏夹」即为移出当前分组）。
   Future<void> _moveSelected() async {
     if (_selected.isEmpty || _moving) return;
+    if (_blockedByWriteGuard()) return;
     final folders = await _folderChoices();
     if (!mounted) return;
     final choice = await showFavoriteFolderPicker(
@@ -329,6 +342,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Widget build(BuildContext context) {
     return AnimatedBuilder(
       animation: Listenable.merge(<Listenable>[
+        widget.state,
         widget.state.favorites,
         widget.state.config,
         widget.state.downloads,
@@ -341,14 +355,16 @@ class _FavoritesPageState extends State<FavoritesPage> {
         ];
         final allSelected =
             allIds.isNotEmpty && _selected.length == allIds.length;
+        // 未配置账号或离线时只允许浏览，禁止任何收藏夹改动。
+        final blocked = widget.state.favoriteWriteBlockedReason;
         return Scaffold(
           appBar: AppBar(
             title: const Text('收藏夹'),
             actions: [
               ComicLayoutButton(mode: _layoutMode, onChanged: _setLayoutMode),
               IconButton(
-                tooltip: '新建收藏夹',
-                onPressed: _syncing ? null : _createFolder,
+                tooltip: blocked ?? '新建收藏夹',
+                onPressed: _syncing || blocked != null ? null : _createFolder,
                 icon: const Icon(Icons.create_new_folder_outlined),
               ),
               IconButton(
@@ -366,6 +382,31 @@ class _FavoritesPageState extends State<FavoritesPage> {
           ),
           body: Column(
             children: [
+              if (blocked != null)
+                Container(
+                  width: double.infinity,
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.lock_outline,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '$blocked（当前仅可浏览）',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
                 child: Row(
@@ -464,7 +505,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                         Expanded(child: Text('已选 ${_selected.length} 部')),
                         TextButton(
                           style: _compactButton,
-                          onPressed: _selected.isEmpty || _moving
+                          onPressed: _selected.isEmpty || _moving || blocked != null
                               ? null
                               : _moveSelected,
                           child: _moving
@@ -479,7 +520,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
                         ),
                         TextButton(
                           style: _compactButton,
-                          onPressed: _selected.isEmpty || _removing
+                          onPressed: _selected.isEmpty || _removing || blocked != null
                               ? null
                               : _removeSelected,
                           child: _removing
@@ -564,7 +605,10 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Widget _buildFolder(FavoriteFolder folder) {
     final theme = Theme.of(context);
     final name = folder.name.isEmpty ? '默认收藏夹' : folder.name;
-    final editable = folder.folderId != '0' && folder.name.isNotEmpty;
+    final editable =
+        folder.folderId != '0' &&
+        folder.name.isNotEmpty &&
+        widget.state.favoriteWriteBlockedReason == null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
