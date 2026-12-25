@@ -814,22 +814,15 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Widget _buildGridCard(ComicItem item) {
     final selected = _selected.contains(item.albumId);
     final locked = _notDownloaded(item);
-    Widget card = ComicCard(
-      client: widget.state.client,
-      item: item,
-      layoutMode: _layoutMode,
-      onTap: () => _openComic(item),
-    );
-    if (locked) {
-      card = ColorFiltered(
-        colorFilter: const ColorFilter.matrix(_greyMatrix),
-        child: card,
-      );
-    }
-    return Stack(
+    final tile = Stack(
       fit: StackFit.expand,
       children: [
-        card,
+        ComicCard(
+          client: widget.state.client,
+          item: item,
+          layoutMode: _layoutMode,
+          onTap: () => _openComic(item),
+        ),
         if (_indexReady)
           Positioned(
             left: 4,
@@ -863,23 +856,22 @@ class _FavoritesPageState extends State<FavoritesPage> {
           ),
       ],
     );
+    if (!locked) return tile;
+    // 未下载：整张卡片（含徽标与勾选）灰度 + 降低不透明度。
+    return Opacity(
+      opacity: 0.55,
+      child: ColorFiltered(
+        colorFilter: const ColorFilter.matrix(_greyMatrix),
+        child: tile,
+      ),
+    );
   }
 
   Widget _buildListTile(ComicItem item) {
     final selected = _selected.contains(item.albumId);
     final theme = Theme.of(context);
     final locked = _notDownloaded(item);
-    Widget cover = ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: ComicImage(client: widget.state.client, url: item.coverUrl),
-    );
-    if (locked) {
-      cover = ColorFiltered(
-        colorFilter: const ColorFilter.matrix(_greyMatrix),
-        child: cover,
-      );
-    }
-    return Card(
+    final card = Card(
       clipBehavior: Clip.antiAlias,
       color: selected ? theme.colorScheme.primaryContainer : null,
       margin: const EdgeInsets.only(bottom: 8),
@@ -889,7 +881,17 @@ class _FavoritesPageState extends State<FavoritesPage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Row(
             children: [
-              SizedBox(width: 64, height: 96, child: cover),
+              SizedBox(
+                width: 64,
+                height: 96,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: ComicImage(
+                    client: widget.state.client,
+                    url: item.coverUrl,
+                  ),
+                ),
+              ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -930,6 +932,15 @@ class _FavoritesPageState extends State<FavoritesPage> {
             ],
           ),
         ),
+      ),
+    );
+    if (!locked) return card;
+    // 未下载：整行灰度并降低不透明度，和已下载行形成明显对比。
+    return Opacity(
+      opacity: 0.55,
+      child: ColorFiltered(
+        colorFilter: const ColorFilter.matrix(_greyMatrix),
+        child: card,
       ),
     );
   }
