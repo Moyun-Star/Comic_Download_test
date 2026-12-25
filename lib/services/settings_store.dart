@@ -26,6 +26,8 @@ class AppConfig {
   final int uiScalePercent;
   /// 字体缩放百分比（50-150）：仅缩放文字。
   final int fontScalePercent;
+  /// 是否使用自定义缩放（true 时用上面两个滑块，false 时用预设档位）。
+  final bool customScale;
   /// 作品列表显示模式：0=大卡片 1=中卡片 2=小卡片 3=列表
   final int layoutMode;
   final int themeMode;
@@ -52,6 +54,7 @@ class AppConfig {
     this.maxConcurrent = 32,
     this.uiScalePercent = 100,
     this.fontScalePercent = 100,
+    this.customScale = false,
     this.layoutMode = 0,
     this.themeMode = 0,
     this.themePreset = 0,
@@ -78,6 +81,7 @@ class AppConfig {
     int? maxConcurrent,
     int? uiScalePercent,
     int? fontScalePercent,
+    bool? customScale,
     int? layoutMode,
     int? themeMode,
     int? themePreset,
@@ -103,6 +107,7 @@ class AppConfig {
       maxConcurrent: maxConcurrent ?? this.maxConcurrent,
       uiScalePercent: uiScalePercent ?? this.uiScalePercent,
       fontScalePercent: fontScalePercent ?? this.fontScalePercent,
+      customScale: customScale ?? this.customScale,
       layoutMode: layoutMode ?? this.layoutMode,
       themeMode: themeMode ?? this.themeMode,
       themePreset: themePreset ?? this.themePreset,
@@ -130,6 +135,7 @@ class AppConfig {
     'maxConcurrent': maxConcurrent,
     'uiScalePercent': uiScalePercent,
     'fontScalePercent': fontScalePercent,
+    'customScale': customScale,
     'layoutMode': layoutMode,
     'themeMode': themeMode,
     'themePreset': themePreset,
@@ -144,6 +150,12 @@ class AppConfig {
         (json[key] as num?)?.toInt() ?? fallback;
     bool boolean(String key, bool fallback) => json[key] as bool? ?? fallback;
     String text(String key) => json[key]?.toString() ?? '';
+    final customScale = boolean('customScale', false);
+    // 非自定义模式只允许预设档位，避免历史自定义值让下拉框无对应项。
+    const presets = <int>[90, 100, 115, 130];
+    int presetOf(int percent) => presets.contains(percent) ? percent : 100;
+    final uiScale = integer('uiScalePercent', 100).clamp(50, 150);
+    final fontScale = integer('fontScalePercent', 100).clamp(50, 150);
     return AppConfig(
       username: text('username'),
       password: text('password'),
@@ -161,8 +173,9 @@ class AppConfig {
       autoUpdateCheck: boolean('autoUpdateCheck', true),
       autoCleanCache: boolean('autoCleanCache', true),
       maxConcurrent: integer('maxConcurrent', 32).clamp(1, 50),
-      uiScalePercent: integer('uiScalePercent', 100).clamp(50, 150),
-      fontScalePercent: integer('fontScalePercent', 100).clamp(50, 150),
+      uiScalePercent: customScale ? uiScale : presetOf(uiScale),
+      fontScalePercent: customScale ? fontScale : presetOf(fontScale),
+      customScale: customScale,
       layoutMode: integer('layoutMode', 0).clamp(0, 3),
       themeMode: integer('themeMode', 0).clamp(0, 2),
       themePreset: integer('themePreset', 0).clamp(0, 2),

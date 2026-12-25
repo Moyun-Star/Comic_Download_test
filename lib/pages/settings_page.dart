@@ -819,18 +819,44 @@ class _SettingsPageState extends State<SettingsPage> {
               (value) => _commitConfig(_config.copyWith(customBgDark: value)),
             ),
           ],
-          _ScaleSlider(
-            label: '界面缩放（整体 UI + 字体）',
-            value: _config.uiScalePercent,
-            onChanged: (value) =>
-                _commitConfig(_config.copyWith(uiScalePercent: value)),
+          _dropdown<int>(
+            label: '界面与字体缩放',
+            value: _config.customScale ? 0 : _config.uiScalePercent,
+            items: const {
+              90: '小 90%',
+              100: '标准 100%',
+              115: '大 115%',
+              130: '特大 130%',
+              0: '自定义',
+            },
+            onChanged: (value) {
+              if (value == 0) {
+                _commitConfig(_config.copyWith(customScale: true));
+              } else {
+                _commitConfig(
+                  _config.copyWith(
+                    customScale: false,
+                    uiScalePercent: value,
+                    fontScalePercent: value,
+                  ),
+                );
+              }
+            },
           ),
-          _ScaleSlider(
-            label: '字体缩放（仅文字）',
-            value: _config.fontScalePercent,
-            onChanged: (value) =>
-                _commitConfig(_config.copyWith(fontScalePercent: value)),
-          ),
+          if (_config.customScale) ...[
+            _ScaleSlider(
+              label: '界面缩放（整体 UI + 字体）',
+              value: _config.uiScalePercent,
+              onChanged: (value) =>
+                  _commitConfig(_config.copyWith(uiScalePercent: value)),
+            ),
+            _ScaleSlider(
+              label: '字体缩放（仅文字）',
+              value: _config.fontScalePercent,
+              onChanged: (value) =>
+                  _commitConfig(_config.copyWith(fontScalePercent: value)),
+            ),
+          ],
           _dropdown<int>(
             label: '默认漫画显示形式',
             value: _config.layoutMode,
