@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app_state.dart';
 import '../models/comic_models.dart';
+import '../services/library_service.dart';
 import '../widgets/comic_widgets.dart';
 import 'album_page.dart';
+import 'local_library_pages.dart';
 
 /// 收藏夹：从服务器同步 JM 收藏，按分组展示并支持批量下载。
 class FavoritesPage extends StatefulWidget {
@@ -32,11 +34,85 @@ class _FavoritesPageState extends State<FavoritesPage> {
   /// 本地缓存超过该时长即与服务器对账，保证和网页端一致。
   static const Duration _syncTtl = Duration(minutes: 3);
 
+  /// 灰度矩阵：未下载的漫画整体置灰，已下载的保持高亮。
+  static const List<double> _greyMatrix = <double>[
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0.2126, 0.7152, 0.0722, 0, 0, //
+    0, 0, 0, 1, 0, //
+  ];
+
+  final LibraryService _library = LibraryService();
+  final Map<String, DownloadedComic> _downloaded = <String, DownloadedComic>{};
+  bool _indexReady = false;
+  bool _scanningDownloads = false;
+
   @override
   void initState() {
     super.initState();
     _layoutMode = ComicLayout.normalize(widget.state.config.value.layoutMode);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _autoSync());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoSync();
+      _ensureDownloadedIndex();
+    });
+  }
+
+  /// 读取本地已下载漫画，用于区分高亮（已下载）与灰色（未下载）。
+  Future<void> _ensureDownloadedIndex() async {
+    if (_scanningDownloads) return;
+    _scanningDownloads = true;
+    try {
+      final comics = await _library.scan(widget.state.config.value.downloadDir);
+      if (!mounted) return;
+      setState(() {
+        _downloaded
+          ..clear()
+          ..addEntries(
+            comics.map((comic) => MapEntry<String, DownloadedComic>(
+                  comic.albumId,
+                  comic,
+                )),
+          );
+        _indexReady = true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _indexReady = true);
+    } finally {
+      _scanningDownloads = false;
+    }
+  }
+
+  /// 未下载的漫画灰度显示，点击只提示需要联网。
+  bool _notDownloaded(ComicItem item) =>
+      _indexReady && !_downloaded.containsKey(item.albumId);
+
+  /// 未下载漫画的点击提示：在线时可选择联网阅读，离线时提示先联网。
+  Future<bool> _confirmOnlineRead(ComicItem item) async {
+    final online = widget.state.networkOk;
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('该漫画未下载'),
+        content: Text(
+          online
+              ? '《${item.name}》还没有下载到本地，在线阅读需要联网，是否继续？'
+              : '《${item.name}》还没有下载到本地，当前没有网络。\n'
+                    '请先连接网络后再阅读，或到「已下载」中查看离线漫画。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(online ? '取消' : '知道了'),
+          ),
+          if (online)
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('联网阅读'),
+            ),
+        ],
+      ),
+    );
+    return result == true;
   }
 
   /// 进入页面时自动同步：本地有未同步的本地改动或缓存过期就向服务器拉一次。
@@ -98,11 +174,39 @@ class _FavoritesPageState extends State<FavoritesPage> {
     }
   }
 
-  void _openComic(ComicItem item) {
+  Future<void> _openComic(ComicItem item) async {
     if (_selectionMode) {
       _toggle(item);
       return;
     }
+    if (!_indexReady) {
+      _ensureDownloadedIndex();
+      _toast('正在读取本地漫画，请稍后再试');
+      return;
+    }
+    final local = _downloaded[item.albumId];
+    if (local == null) {
+      // 未下载（灰色条目）：提示需要联网后再阅读。
+      if (!await _confirmOnlineRead(item)) return;
+    } else if (!widget.state.networkOk) {
+      // 已下载且离线：直接读本地文件。
+      if (!mounted) return;
+      Navigator.of(context)
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) =>
+                  LocalChaptersPage(state: widget.state, comic: local),
+            ),
+          )
+          .then((_) {
+            if (!mounted) return;
+            setState(() {});
+            // 返回后重新扫描，下载完成的漫画立即变为高亮。
+            _ensureDownloadedIndex();
+          });
+      return;
+    }
+    if (!mounted) return;
     Navigator.of(context)
         .push(
           MaterialPageRoute<void>(
@@ -114,7 +218,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
           ),
         )
         .then((_) {
-          if (mounted) setState(() {});
+          if (!mounted) return;
+          setState(() {});
+          _ensureDownloadedIndex();
         });
   }
 
@@ -707,15 +813,41 @@ class _FavoritesPageState extends State<FavoritesPage> {
 
   Widget _buildGridCard(ComicItem item) {
     final selected = _selected.contains(item.albumId);
+    final locked = _notDownloaded(item);
+    Widget card = ComicCard(
+      client: widget.state.client,
+      item: item,
+      layoutMode: _layoutMode,
+      onTap: () => _openComic(item),
+    );
+    if (locked) {
+      card = ColorFiltered(
+        colorFilter: const ColorFilter.matrix(_greyMatrix),
+        child: card,
+      );
+    }
     return Stack(
       fit: StackFit.expand,
       children: [
-        ComicCard(
-          client: widget.state.client,
-          item: item,
-          layoutMode: _layoutMode,
-          onTap: () => _openComic(item),
-        ),
+        card,
+        if (_indexReady)
+          Positioned(
+            left: 4,
+            top: 4,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: locked
+                    ? Colors.black54
+                    : Theme.of(context).colorScheme.primary,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                locked ? '未下载' : '已下载',
+                style: const TextStyle(fontSize: 10, color: Colors.white),
+              ),
+            ),
+          ),
         if (_selectionMode)
           Positioned(
             top: 2,
@@ -736,6 +868,17 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Widget _buildListTile(ComicItem item) {
     final selected = _selected.contains(item.albumId);
     final theme = Theme.of(context);
+    final locked = _notDownloaded(item);
+    Widget cover = ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: ComicImage(client: widget.state.client, url: item.coverUrl),
+    );
+    if (locked) {
+      cover = ColorFiltered(
+        colorFilter: const ColorFilter.matrix(_greyMatrix),
+        child: cover,
+      );
+    }
     return Card(
       clipBehavior: Clip.antiAlias,
       color: selected ? theme.colorScheme.primaryContainer : null,
@@ -746,17 +889,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           child: Row(
             children: [
-              SizedBox(
-                width: 64,
-                height: 96,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: ComicImage(
-                    client: widget.state.client,
-                    url: item.coverUrl,
-                  ),
-                ),
-              ),
+              SizedBox(width: 64, height: 96, child: cover),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -776,6 +909,14 @@ class _FavoritesPageState extends State<FavoritesPage> {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
                     ),
+                    if (locked)
+                      Text(
+                        '未下载 · 点击需联网阅读',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: theme.colorScheme.outline,
+                        ),
+                      ),
                   ],
                 ),
               ),
