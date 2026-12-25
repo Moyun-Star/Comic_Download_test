@@ -43,6 +43,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
   ];
 
   final LibraryService _library = LibraryService();
+  final Set<String> _collapsedFolders = <String>{};
+  bool _collapseInitialised = false;
   final Map<String, DownloadedComic> _downloaded = <String, DownloadedComic>{};
   bool _indexReady = false;
   bool _scanningDownloads = false;
@@ -698,6 +700,13 @@ class _FavoritesPageState extends State<FavoritesPage> {
         ),
       );
     }
+    // 首次展示时只展开第一个收藏夹，其余折叠。
+    if (!_collapseInitialised) {
+      _collapseInitialised = true;
+      _collapsedFolders.addAll(
+        visibleFolders.skip(1).map((folder) => folder.folderId),
+      );
+    }
     return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
@@ -713,97 +722,123 @@ class _FavoritesPageState extends State<FavoritesPage> {
         folder.folderId != '0' &&
         folder.name.isNotEmpty &&
         widget.state.favoriteWriteBlockedReason == null;
+    final collapsed = _collapsedFolders.contains(folder.folderId);
+    void toggleCollapse() {
+      setState(() {
+        if (!_collapsedFolders.remove(folder.folderId)) {
+          _collapsedFolders.add(folder.folderId);
+        }
+      });
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
-          child: Row(
-            children: [
-              Icon(
-                Icons.folder_special_outlined,
-                size: 16,
-                color: theme.colorScheme.primary,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+        InkWell(
+          onTap: toggleCollapse,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 8, 4, 6),
+            child: Row(
+              children: [
+                Icon(
+                  collapsed ? Icons.chevron_right : Icons.expand_more,
+                  size: 18,
+                  color: theme.colorScheme.outline,
+                ),
+                const SizedBox(width: 2),
+                Icon(
+                  collapsed ? Icons.folder_outlined : Icons.folder_open_outlined,
+                  size: 16,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '${folder.count} 部',
+                const SizedBox(width: 6),
+                Text(
+                  '${folder.count} 部',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                if (editable) ...[
+                  const Spacer(),
+                  PopupMenuButton<String>(
+                    tooltip: '收藏夹操作',
+                    icon: const Icon(Icons.more_horiz, size: 18),
+                    padding: EdgeInsets.zero,
+                    onSelected: (value) {
+                      if (value == 'rename') {
+                        _renameFolder(folder);
+                      } else if (value == 'delete') {
+                        _deleteFolder(folder);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem<String>(
+                        value: 'rename',
+                        child: Text('重命名'),
+                      ),
+                      PopupMenuItem<String>(value: 'delete', child: Text('删除')),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (collapsed)
+          const SizedBox.shrink()
+        else ...[
+          if (folder.items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+              child: Text(
+                '空收藏夹，可在其他分组选择漫画后「移动到」这里',
                 style: TextStyle(
-                  fontSize: 11,
+                  fontSize: 12,
                   color: theme.colorScheme.outline,
                 ),
               ),
-              if (editable) ...[
-                const Spacer(),
-                PopupMenuButton<String>(
-                  tooltip: '收藏夹操作',
-                  icon: const Icon(Icons.more_horiz, size: 18),
-                  padding: EdgeInsets.zero,
-                  onSelected: (value) {
-                    if (value == 'rename') {
-                      _renameFolder(folder);
-                    } else if (value == 'delete') {
-                      _deleteFolder(folder);
-                    }
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem<String>(value: 'rename', child: Text('重命名')),
-                    PopupMenuItem<String>(value: 'delete', child: Text('删除')),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (folder.items.isEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-            child: Text(
-              '空收藏夹，可在其他分组选择漫画后「移动到」这里',
-              style: TextStyle(
-                fontSize: 12,
-                color: theme.colorScheme.outline,
-              ),
             ),
-          ),
-        if (ComicLayout.isList(_layoutMode))
-          ...folder.items.map(_buildListTile)
-        else
-          LayoutBuilder(
-            builder: (context, constraints) {
-              const spacing = 10.0;
-              final columns = ComicLayout.columns(
-                _layoutMode,
-                constraints.maxWidth,
-              );
-              final width =
-                  (constraints.maxWidth - spacing * (columns - 1)) / columns;
-              return Wrap(
-                spacing: spacing,
-                runSpacing: spacing,
-                children: [
-                  for (final item in folder.items)
-                    SizedBox(
-                      width: width,
-                      height: width / ComicLayout.aspectRatio(_layoutMode),
-                      child: _buildGridCard(item),
-                    ),
-                ],
-              );
-            },
-          ),
+          if (ComicLayout.isList(_layoutMode))
+            ...folder.items.map(_buildListTile)
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const spacing = 10.0;
+                final columns = ComicLayout.columns(
+                  _layoutMode,
+                  constraints.maxWidth,
+                );
+                final width =
+                    (constraints.maxWidth - spacing * (columns - 1)) / columns;
+                return Wrap(
+                  spacing: spacing,
+                  runSpacing: spacing,
+                  children: [
+                    for (final item in folder.items)
+                      SizedBox(
+                        width: width,
+                        height: width / ComicLayout.aspectRatio(_layoutMode),
+                        child: _buildGridCard(item),
+                      ),
+                  ],
+                );
+              },
+            ),
+        ],
         const SizedBox(height: 6),
       ],
     );
