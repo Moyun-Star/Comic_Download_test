@@ -82,6 +82,21 @@ class JmClient {
   });
 
   bool get isProbing => _isProbing;
+
+  /// 探测当前能否连通服务器，用于自动识别联网状态。
+  Future<bool> probeNetwork() async {
+    try {
+      final socket = await Socket.connect(
+        _currentApiDomain,
+        443,
+        timeout: const Duration(seconds: 4),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
   bool get isImageDomainProbeFresh =>
       _fastImageDomainAt > 0 &&
       DateTime.now().millisecondsSinceEpoch - _fastImageDomainAt <= _probeTtlMs;

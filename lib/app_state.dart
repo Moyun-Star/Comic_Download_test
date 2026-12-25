@@ -81,6 +81,7 @@ class AppState extends ChangeNotifier {
   Future<void> initialize() async {
     if (initialized || initializing) return;
     initializing = true;
+    startNetworkMonitor();
     notifyListeners();
     try {
       await client.initialize();
@@ -157,6 +158,23 @@ class AppState extends ChangeNotifier {
     if (networkOk == value) return;
     networkOk = value;
     notifyListeners();
+  }
+
+  Timer? _networkTimer;
+
+  /// 自动检测联网状态：每 8 秒探测一次，网络变化立即刷新界面（收藏夹灰度等）。
+  void startNetworkMonitor() {
+    if (_networkTimer != null) return;
+    unawaited(_refreshNetwork());
+    _networkTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => unawaited(_refreshNetwork()),
+    );
+  }
+
+  Future<void> _refreshNetwork() async {
+    final ok = await client.probeNetwork();
+    _setNetworkOk(ok);
   }
 
   static bool _isNetworkError(Object error) {

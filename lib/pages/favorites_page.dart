@@ -86,33 +86,28 @@ class _FavoritesPageState extends State<FavoritesPage> {
   bool _notDownloaded(ComicItem item) =>
       _indexReady && !_downloaded.containsKey(item.albumId);
 
-  /// 未下载漫画的点击提示：在线时可选择联网阅读，离线时提示先联网。
-  Future<bool> _confirmOnlineRead(ComicItem item) async {
-    final online = widget.state.networkOk;
-    final result = await showDialog<bool>(
+  /// 断网且未下载的漫画才置灰；联网时全部高亮。
+  bool _offlineLocked(ComicItem item) =>
+      _indexReady && !widget.state.networkOk && _notDownloaded(item);
+
+  /// 断网时点击未下载漫画，提示先联网。
+  Future<void> _showOfflineHint(ComicItem item) async {
+    await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('该漫画未下载'),
         content: Text(
-          online
-              ? '《${item.name}》还没有下载到本地，在线阅读需要联网，是否继续？'
-              : '《${item.name}》还没有下载到本地，当前没有网络。\n'
-                    '请先连接网络后再阅读，或到「已下载」中查看离线漫画。',
+          '《${item.name}》还没有下载到本地，当前没有网络。\n'
+          '请先连接网络后再阅读，或到「已下载」中查看离线漫画。',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(online ? '取消' : '知道了'),
+            child: const Text('知道了'),
           ),
-          if (online)
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('联网阅读'),
-            ),
         ],
       ),
     );
-    return result == true;
   }
 
   /// 进入页面时自动同步：本地有未同步的本地改动或缓存过期就向服务器拉一次。
@@ -186,8 +181,11 @@ class _FavoritesPageState extends State<FavoritesPage> {
     }
     final local = _downloaded[item.albumId];
     if (local == null) {
-      // 未下载（灰色条目）：提示需要联网后再阅读。
-      if (!await _confirmOnlineRead(item)) return;
+      // 未下载且断网：提示先联网（联网时直接在线阅读）。
+      if (!widget.state.networkOk) {
+        await _showOfflineHint(item);
+        return;
+      }
     } else if (!widget.state.networkOk) {
       // 已下载且离线：直接读本地文件。
       if (!mounted) return;
@@ -813,7 +811,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
 
   Widget _buildGridCard(ComicItem item) {
     final selected = _selected.contains(item.albumId);
-    final locked = _notDownloaded(item);
+    final downloaded = _downloaded.containsKey(item.albumId);
+    final locked = _offlineLocked(item);
     final tile = Stack(
       fit: StackFit.expand,
       children: [
@@ -830,13 +829,13 @@ class _FavoritesPageState extends State<FavoritesPage> {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
               decoration: BoxDecoration(
-                color: locked
-                    ? Colors.black54
-                    : Theme.of(context).colorScheme.primary,
+                color: downloaded
+                    ? Theme.of(context).colorScheme.primary
+                    : Colors.black54,
                 borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
-                locked ? '未下载' : '已下载',
+                downloaded ? '已下载' : '未下载',
                 style: const TextStyle(fontSize: 10, color: Colors.white),
               ),
             ),
@@ -870,7 +869,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Widget _buildListTile(ComicItem item) {
     final selected = _selected.contains(item.albumId);
     final theme = Theme.of(context);
-    final locked = _notDownloaded(item);
+    final downloaded = _downloaded.containsKey(item.albumId);
+    final locked = _offlineLocked(item);
     final card = Card(
       clipBehavior: Clip.antiAlias,
       color: selected ? theme.colorScheme.primaryContainer : null,
@@ -911,9 +911,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
                     ),
-                    if (locked)
+                    if (!downloaded)
                       Text(
-                        '未下载 · 点击需联网阅读',
+                        locked ? '未下载 · 断网不可阅读' : '未下载 · 点击在线阅读',
                         style: TextStyle(
                           fontSize: 11,
                           color: theme.colorScheme.outline,
