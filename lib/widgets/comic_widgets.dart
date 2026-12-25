@@ -1022,3 +1022,123 @@ class _AlbumCommentSectionState extends State<AlbumCommentSection> {
     );
   }
 }
+
+/// 收藏夹选择面板的特殊返回值：新建收藏夹。
+const String favoritePickCreate = '__create__';
+
+/// 收藏夹选择面板的特殊返回值：移除收藏。
+const String favoritePickRemove = '__remove__';
+
+/// 弹出收藏夹选择面板。
+///
+/// 返回收藏夹 ID（'0' 表示默认收藏夹）、[favoritePickCreate]、[favoritePickRemove]，
+/// 取消时返回 null。[currentFolderId] 为漫画当前所在分组，会从「移动」列表中排除。
+Future<String?> showFavoriteFolderPicker(
+  BuildContext context, {
+  required String title,
+  required List<FavoriteFolder> folders,
+  String? currentFolderId,
+  bool allowRemove = false,
+  bool allowCreate = true,
+  String createLabel = '新建收藏夹',
+}) {
+  final custom = folders
+      .where(
+        (folder) =>
+            folder.folderId.isNotEmpty &&
+            folder.folderId != '0' &&
+            folder.name.isNotEmpty,
+      )
+      .toList();
+  return showModalBottomSheet<String>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) {
+      final theme = Theme.of(sheetContext);
+      return SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 8),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+              child: Text(title, style: theme.textTheme.titleMedium),
+            ),
+            if (allowRemove)
+              ListTile(
+                leading: Icon(Icons.star_border, color: theme.colorScheme.error),
+                title: const Text('移除收藏'),
+                subtitle: const Text('从 JM 收藏夹中删除该漫画'),
+                onTap: () => Navigator.pop(sheetContext, favoritePickRemove),
+              ),
+            if (currentFolderId != '0')
+              ListTile(
+                leading: const Icon(Icons.star),
+                title: const Text('默认收藏夹'),
+                onTap: () => Navigator.pop(sheetContext, '0'),
+              ),
+            for (final folder in custom)
+              if (folder.folderId != currentFolderId)
+                ListTile(
+                  leading: const Icon(Icons.folder_outlined),
+                  title: Text(
+                    folder.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, folder.folderId),
+                ),
+            if (allowCreate)
+              ListTile(
+                leading: const Icon(Icons.create_new_folder_outlined),
+                title: Text(createLabel),
+                onTap: () => Navigator.pop(sheetContext, favoritePickCreate),
+              ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// 收藏夹名称输入框，返回去空格后的名称，取消返回 null。
+Future<String?> showFavoriteFolderNameDialog(
+  BuildContext context, {
+  required String title,
+  String initialValue = '',
+  String confirmLabel = '确定',
+}) async {
+  final controller = TextEditingController(text: initialValue);
+  try {
+    return await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        void submit() {
+          final name = controller.text.trim();
+          if (name.isEmpty) return;
+          Navigator.pop(dialogContext, name);
+        }
+
+        return AlertDialog(
+          title: Text(title),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLength: 30,
+            decoration: const InputDecoration(labelText: '名称'),
+            onSubmitted: (_) => submit(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            FilledButton(onPressed: submit, child: Text(confirmLabel)),
+          ],
+        );
+      },
+    );
+  } finally {
+    controller.dispose();
+  }
+}

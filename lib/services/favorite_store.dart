@@ -76,22 +76,26 @@ class FavoriteStore extends ChangeNotifier {
     );
   }
 
-  /// 把单部漫画加入「默认收藏夹」（配合服务端收藏接口同步本地缓存）。
-  Future<void> addComic(ComicItem item) async {
+  /// 把单部漫画加入收藏缓存（默认进入「默认收藏夹」，可指定目标分组）。
+  Future<void> addComic(ComicItem item, {String folderId = '0'}) async {
     if (contains(item.albumId)) return;
     final folders = <FavoriteFolder>[..._data.folders];
-    final index = folders.indexWhere((folder) => folder.folderId == '0');
+    final index = folders.indexWhere((folder) => folder.folderId == folderId);
     if (index >= 0) {
       final folder = folders[index];
       folders[index] = FavoriteFolder(
         folderId: folder.folderId,
-        name: folder.name.isEmpty ? '默认收藏夹' : folder.name,
+        name: folder.name,
         items: <ComicItem>[item, ...folder.items],
       );
     } else {
       folders.insert(
-        0,
-        FavoriteFolder(folderId: '0', name: '默认收藏夹', items: <ComicItem>[item]),
+        folderId == '0' ? 0 : folders.length,
+        FavoriteFolder(
+          folderId: folderId,
+          name: folderId == '0' ? '默认收藏夹' : '',
+          items: <ComicItem>[item],
+        ),
       );
     }
     await save(
@@ -125,6 +129,139 @@ class FavoriteStore extends ChangeNotifier {
       FavoriteData(
         folders: folders,
         total: (_data.total - removed).clamp(0, 1 << 31),
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  /// 该漫画所在的收藏夹 ID（未收藏时返回 null）。
+  String? folderIdOf(String albumId) {
+    for (final folder in _data.folders) {
+      if (folder.items.any((item) => item.albumId == albumId)) {
+        return folder.folderId;
+      }
+    }
+    return null;
+  }
+
+  /// 用服务器返回的收藏夹列表刷新分组结构，保留已有条目。
+  Future<void> syncFolders(List<FavoriteFolder> folders) async {
+    final existing = <String, FavoriteFolder>{
+      for (final folder in _data.folders) folder.folderId: folder,
+    };
+    final next = <FavoriteFolder>[];
+    final defaultFolder = existing['0'];
+    if (defaultFolder != null) next.add(defaultFolder);
+    final seen = <String>{'0'};
+    for (final folder in folders) {
+      if (folder.folderId.isEmpty || !seen.add(folder.folderId)) continue;
+      final old = existing[folder.folderId];
+      next.add(
+        FavoriteFolder(
+          folderId: folder.folderId,
+          name: folder.name,
+          items: old?.items ?? const <ComicItem>[],
+        ),
+      );
+    }
+    await save(
+      FavoriteData(
+        folders: next,
+        total: next.fold<int>(0, (sum, folder) => sum + folder.count),
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  Future<void> renameFolder(String folderId, String name) async {
+    var changed = false;
+    final folders = <FavoriteFolder>[];
+    for (final folder in _data.folders) {
+      if (folder.folderId == folderId) {
+        changed = true;
+        folders.add(
+          FavoriteFolder(
+            folderId: folder.folderId,
+            name: name,
+            items: folder.items,
+          ),
+        );
+      } else {
+        folders.add(folder);
+      }
+    }
+    if (!changed) return;
+    await save(
+      FavoriteData(
+        folders: folders,
+        total: _data.total,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  Future<void> removeFolder(String folderId) async {
+    if (!_data.folders.any((folder) => folder.folderId == folderId)) return;
+    final folders = _data.folders
+        .where((folder) => folder.folderId != folderId)
+        .toList();
+    await save(
+      FavoriteData(
+        folders: folders,
+        total: folders.fold<int>(0, (sum, folder) => sum + folder.count),
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+  }
+
+  /// 把已收藏的漫画移动到另一个收藏夹（目标不存在时按空名补建分组）。
+  Future<void> moveComic(String albumId, String targetFolderId) async {
+    ComicItem? item;
+    final folders = <FavoriteFolder>[];
+    for (final folder in _data.folders) {
+      final kept = <ComicItem>[];
+      for (final candidate in folder.items) {
+        if (candidate.albumId == albumId) {
+          item ??= candidate;
+        } else {
+          kept.add(candidate);
+        }
+      }
+      folders.add(
+        FavoriteFolder(
+          folderId: folder.folderId,
+          name: folder.name,
+          items: kept,
+        ),
+      );
+    }
+    final current = item;
+    if (current == null) return;
+    final index = folders.indexWhere(
+      (folder) => folder.folderId == targetFolderId,
+    );
+    if (index >= 0) {
+      final folder = folders[index];
+      folders[index] = FavoriteFolder(
+        folderId: folder.folderId,
+        name: folder.name.isEmpty && folder.folderId == '0'
+            ? '默认收藏夹'
+            : folder.name,
+        items: <ComicItem>[current, ...folder.items],
+      );
+    } else {
+      folders.add(
+        FavoriteFolder(
+          folderId: targetFolderId,
+          name: targetFolderId == '0' ? '默认收藏夹' : '',
+          items: <ComicItem>[current],
+        ),
+      );
+    }
+    await save(
+      FavoriteData(
+        folders: folders,
+        total: folders.fold<int>(0, (sum, folder) => sum + folder.count),
         updatedAt: DateTime.now().millisecondsSinceEpoch,
       ),
     );

@@ -163,6 +163,82 @@ class AppState extends ChangeNotifier {
   Future<void> removeFavorite(ComicItem item) =>
       setFavorite(item, favorite: false);
 
+  /// 重新拉取收藏夹分组结构（不重新拉取条目），并写回本地缓存。
+  Future<List<FavoriteFolder>> _reloadFavoriteFolders() async {
+    final folders = await client.favoriteFolders();
+    await favorites.syncFolders(folders);
+    return favorites.data.folders
+        .where((folder) => folder.name.isNotEmpty)
+        .toList();
+  }
+
+  /// 刷新收藏夹列表（用于详情页收藏时选择分组）。
+  Future<List<FavoriteFolder>> refreshFavoriteFolders() async {
+    await _ensureLoggedIn();
+    return _reloadFavoriteFolders();
+  }
+
+  /// 新建收藏夹，返回刷新后的分组列表（服务端不返回新夹 FID）。
+  Future<List<FavoriteFolder>> createFavoriteFolder(String name) async {
+    await _ensureLoggedIn();
+    await client.createFavoriteFolder(name);
+    addLog('已新建收藏夹：$name');
+    return _reloadFavoriteFolders();
+  }
+
+  Future<void> renameFavoriteFolder(String folderId, String name) async {
+    await _ensureLoggedIn();
+    await client.renameFavoriteFolder(folderId, name);
+    await favorites.renameFolder(folderId, name);
+    addLog('收藏夹已改名：$name');
+  }
+
+  /// 删除收藏夹（服务端要求夹内为空）。
+  Future<void> deleteFavoriteFolder(FavoriteFolder folder) async {
+    await _ensureLoggedIn();
+    await client.deleteFavoriteFolder(folder.folderId);
+    await favorites.removeFolder(folder.folderId);
+    addLog('已删除收藏夹：${folder.name}');
+  }
+
+  /// 把已收藏的漫画移入目标收藏夹（'0' 表示默认收藏夹）。
+  Future<void> moveFavoriteToFolder(
+    String albumId,
+    String targetFolderId,
+  ) async {
+    await _ensureLoggedIn();
+    if (targetFolderId == '0') {
+      await client.moveFavoriteToDefault(albumId);
+    } else {
+      await client.moveFavoriteAlbum(albumId, targetFolderId);
+    }
+    await favorites.moveComic(albumId, targetFolderId);
+    addLog('已移动收藏：JM$albumId');
+  }
+
+  /// 收藏漫画并放入指定收藏夹；已收藏时只做移动。
+  Future<void> favoriteToFolder(ComicItem item, String folderId) async {
+    if (favorites.contains(item.albumId)) {
+      await moveFavoriteToFolder(item.albumId, folderId);
+      return;
+    }
+    await _ensureLoggedIn();
+    await client.setFavorite(item.albumId, favorite: true);
+    await favorites.addComic(item);
+    addLog('已加入收藏夹：JM${item.albumId}');
+    if (folderId.isNotEmpty && folderId != '0') {
+      try {
+        await client.moveFavoriteAlbum(item.albumId, folderId);
+        await favorites.moveComic(item.albumId, folderId);
+      } catch (e) {
+        throw Exception(
+          '已加入默认收藏夹，但移入目标收藏夹失败：'
+          '${e.toString().replaceFirst('Exception: ', '')}',
+        );
+      }
+    }
+  }
+
   /// 批量取消收藏（登录一次，逐部处理），返回失败的条目描述。
   Future<List<String>> removeFavorites(List<ComicItem> items) async {
     if (items.isEmpty) return const <String>[];

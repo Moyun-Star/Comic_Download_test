@@ -95,50 +95,91 @@ class _AlbumPageState extends State<AlbumPage> {
         coverUrl: widget.state.client.getAlbumCoverUrl(album.albumId),
       );
 
-  Future<void> _toggleFavorite(AlbumDetail album, bool inFavorites) async {
-    if (_favoriting) return;
-    if (inFavorites) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('取消收藏'),
-          content: Text('将从 JM 收藏夹中移除《${album.name}》，是否继续？'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('移除'),
-            ),
-          ],
-        ),
-      );
-      if (confirmed != true) return;
-    }
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _runFavoriteAction(Future<void> Function() action, String done) async {
     setState(() => _favoriting = true);
     try {
-      await widget.state.setFavorite(
-        _favoriteItem(album),
-        favorite: !inFavorites,
-      );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(inFavorites ? '已取消收藏' : '已加入收藏夹')),
-        );
+      await action();
+      _toast(done);
     } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-        );
+      _toast(e.toString().replaceFirst('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _favoriting = false);
     }
+  }
+
+  /// 收藏按钮：未收藏时选择目标收藏夹，已收藏时可移除或移动到其他收藏夹。
+  Future<void> _toggleFavorite(AlbumDetail album, bool inFavorites) async {
+    if (_favoriting) return;
+    final currentFolderId = widget.state.favorites.folderIdOf(album.albumId);
+    var folders = widget.state.favorites.data.folders
+        .where((folder) => folder.name.isNotEmpty)
+        .toList();
+    if (folders.isEmpty) {
+      // 本地还没有分组信息时先向服务器拉一次，失败则只提供默认收藏夹。
+      setState(() => _favoriting = true);
+      try {
+        folders = await widget.state.refreshFavoriteFolders();
+      } catch (_) {
+        folders = const <FavoriteFolder>[];
+      } finally {
+        if (mounted) setState(() => _favoriting = false);
+      }
+      if (!mounted) return;
+    }
+    final choice = await showFavoriteFolderPicker(
+      context,
+      title: inFavorites ? '已收藏《${album.name}》' : '收藏《${album.name}》到',
+      folders: folders,
+      currentFolderId: inFavorites ? (currentFolderId ?? '0') : null,
+      allowRemove: inFavorites,
+      createLabel: inFavorites ? '新建收藏夹并移入' : '新建收藏夹',
+    );
+    if (choice == null || !mounted) return;
+    if (choice == favoritePickRemove) {
+      await _runFavoriteAction(
+        () => widget.state.setFavorite(_favoriteItem(album), favorite: false),
+        '已取消收藏',
+      );
+      return;
+    }
+    var targetFolderId = choice;
+    if (choice == favoritePickCreate) {
+      final name = await showFavoriteFolderNameDialog(context, title: '新建收藏夹');
+      if (name == null || !mounted) return;
+      final knownIds = widget.state.favorites.data.folders
+          .map((folder) => folder.folderId)
+          .toSet();
+      setState(() => _favoriting = true);
+      try {
+        final refreshed = await widget.state.createFavoriteFolder(name);
+        final created = refreshed
+            .where((folder) => !knownIds.contains(folder.folderId))
+            .firstOrNull;
+        if (created == null) {
+          targetFolderId = '0';
+          _toast('收藏夹已创建，未获取到分组信息，已放入默认收藏夹');
+        } else {
+          targetFolderId = created.folderId;
+        }
+      } catch (e) {
+        _toast(e.toString().replaceFirst('Exception: ', ''));
+        return;
+      } finally {
+        if (mounted) setState(() => _favoriting = false);
+      }
+      if (!mounted) return;
+    }
+    await _runFavoriteAction(
+      () => widget.state.favoriteToFolder(_favoriteItem(album), targetFolderId),
+      inFavorites ? '已移动到目标收藏夹' : '已加入收藏夹',
+    );
   }
 
   Future<void> _showInfo(AlbumDetail album) {

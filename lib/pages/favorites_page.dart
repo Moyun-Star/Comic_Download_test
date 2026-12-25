@@ -16,10 +16,16 @@ class FavoritesPage extends StatefulWidget {
 }
 
 class _FavoritesPageState extends State<FavoritesPage> {
+  // 底部操作栏按钮较多，统一收紧内边距。
+  static const ButtonStyle _compactButton = ButtonStyle(
+    visualDensity: VisualDensity.compact,
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+  );
   final Set<String> _selected = <String>{};
   bool _syncing = false;
   bool _selectionMode = false;
   bool _removing = false;
+  bool _moving = false;
   String _syncMessage = '';
   late int _layoutMode;
 
@@ -150,6 +156,143 @@ class _FavoritesPageState extends State<FavoritesPage> {
     }
   }
 
+  /// 取用于选择面板的分组列表，本地为空时向服务器拉取一次。
+  Future<List<FavoriteFolder>> _folderChoices() async {
+    final local = widget.state.favorites.data.folders
+        .where((folder) => folder.name.isNotEmpty)
+        .toList();
+    if (local.isNotEmpty) return local;
+    try {
+      return await widget.state.refreshFavoriteFolders();
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+      return local;
+    }
+  }
+
+  Future<void> _createFolder() async {
+    final name = await showFavoriteFolderNameDialog(context, title: '新建收藏夹');
+    if (name == null) return;
+    try {
+      await widget.state.createFavoriteFolder(name);
+      _toast('已新建收藏夹：$name');
+      if (mounted) setState(() {});
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _renameFolder(FavoriteFolder folder) async {
+    final name = await showFavoriteFolderNameDialog(
+      context,
+      title: '重命名收藏夹',
+      initialValue: folder.name,
+      confirmLabel: '保存',
+    );
+    if (name == null || name == folder.name) return;
+    try {
+      await widget.state.renameFavoriteFolder(folder.folderId, name);
+      _toast('已重命名为：$name');
+      if (mounted) setState(() {});
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _deleteFolder(FavoriteFolder folder) async {
+    if (folder.count > 0) {
+      _toast('「${folder.name}」还有 ${folder.count} 部漫画，请先移动或移除后再删除');
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('删除收藏夹'),
+        content: Text('确定删除空收藏夹「${folder.name}」吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await widget.state.deleteFavoriteFolder(folder);
+      _toast('已删除收藏夹');
+      if (mounted) setState(() {});
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  /// 把选中的漫画移动到指定收藏夹（目标选「默认收藏夹」即为移出当前分组）。
+  Future<void> _moveSelected() async {
+    if (_selected.isEmpty || _moving) return;
+    final folders = await _folderChoices();
+    if (!mounted) return;
+    final choice = await showFavoriteFolderPicker(
+      context,
+      title: '移动选中的 ${_selected.length} 部到',
+      folders: folders,
+    );
+    if (choice == null || !mounted) return;
+    var targetFolderId = choice;
+    if (choice == favoritePickCreate) {
+      final name = await showFavoriteFolderNameDialog(context, title: '新建收藏夹');
+      if (name == null) return;
+      final knownIds = widget.state.favorites.data.folders
+          .map((folder) => folder.folderId)
+          .toSet();
+      try {
+        final refreshed = await widget.state.createFavoriteFolder(name);
+        final created = refreshed
+            .where((folder) => !knownIds.contains(folder.folderId))
+            .firstOrNull;
+        if (created == null) {
+          _toast('收藏夹已创建，但未获取到分组信息，请稍后重试');
+          return;
+        }
+        targetFolderId = created.folderId;
+      } catch (e) {
+        _toast(e.toString().replaceFirst('Exception: ', ''));
+        return;
+      }
+    }
+    final ids = _selected.toList();
+    setState(() => _moving = true);
+    final failures = <String>[];
+    try {
+      for (final id in ids) {
+        try {
+          await widget.state.moveFavoriteToFolder(id, targetFolderId);
+        } catch (e) {
+          failures.add(
+            'JM$id: ${e.toString().replaceFirst('Exception: ', '')}',
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _moving = false);
+    }
+    if (!mounted) return;
+    setState(() {
+      _selected.clear();
+      _selectionMode = false;
+    });
+    _toast(
+      failures.isEmpty
+          ? '已移动 ${ids.length} 部'
+          : '已移动 ${ids.length - failures.length} 部，失败 ${failures.length} 部\n'
+                '${failures.join('\n')}',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -171,6 +314,11 @@ class _FavoritesPageState extends State<FavoritesPage> {
             title: const Text('收藏夹'),
             actions: [
               ComicLayoutButton(mode: _layoutMode, onChanged: _setLayoutMode),
+              IconButton(
+                tooltip: '新建收藏夹',
+                onPressed: _syncing ? null : _createFolder,
+                icon: const Icon(Icons.create_new_folder_outlined),
+              ),
               IconButton(
                 tooltip: '同步收藏夹',
                 onPressed: _syncing ? null : _sync,
@@ -257,13 +405,29 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   child: Container(
                     color: Theme.of(context).colorScheme.surfaceContainer,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
+                      horizontal: 12,
                       vertical: 8,
                     ),
                     child: Row(
                       children: [
                         Expanded(child: Text('已选 ${_selected.length} 部')),
                         TextButton(
+                          style: _compactButton,
+                          onPressed: _selected.isEmpty || _moving
+                              ? null
+                              : _moveSelected,
+                          child: _moving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('移动到'),
+                        ),
+                        TextButton(
+                          style: _compactButton,
                           onPressed: _selected.isEmpty || _removing
                               ? null
                               : _removeSelected,
@@ -277,8 +441,9 @@ class _FavoritesPageState extends State<FavoritesPage> {
                                 )
                               : const Text('取消收藏'),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 4),
                         FilledButton.icon(
+                          style: _compactButton,
                           onPressed: _selected.isEmpty
                               ? null
                               : _downloadSelected,
@@ -308,7 +473,11 @@ class _FavoritesPageState extends State<FavoritesPage> {
       );
     }
     final visibleFolders = data.folders
-        .where((folder) => folder.items.isNotEmpty)
+        .where(
+          (folder) =>
+              folder.items.isNotEmpty ||
+              (folder.folderId != '0' && folder.name.isNotEmpty),
+        )
         .toList();
     if (visibleFolders.isEmpty) {
       return const MessagePanel(
@@ -326,6 +495,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
   Widget _buildFolder(FavoriteFolder folder) {
     final theme = Theme.of(context);
     final name = folder.name.isEmpty ? '默认收藏夹' : folder.name;
+    final editable = folder.folderId != '0' && folder.name.isNotEmpty;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -358,9 +528,39 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   color: theme.colorScheme.outline,
                 ),
               ),
+              if (editable) ...[
+                const Spacer(),
+                PopupMenuButton<String>(
+                  tooltip: '收藏夹操作',
+                  icon: const Icon(Icons.more_horiz, size: 18),
+                  padding: EdgeInsets.zero,
+                  onSelected: (value) {
+                    if (value == 'rename') {
+                      _renameFolder(folder);
+                    } else if (value == 'delete') {
+                      _deleteFolder(folder);
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem<String>(value: 'rename', child: Text('重命名')),
+                    PopupMenuItem<String>(value: 'delete', child: Text('删除')),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
+        if (folder.items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: Text(
+              '空收藏夹，可在其他分组选择漫画后「移动到」这里',
+              style: TextStyle(
+                fontSize: 12,
+                color: theme.colorScheme.outline,
+              ),
+            ),
+          ),
         if (ComicLayout.isList(_layoutMode))
           ...folder.items.map(_buildListTile)
         else

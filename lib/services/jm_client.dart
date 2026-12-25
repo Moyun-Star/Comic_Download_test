@@ -492,6 +492,71 @@ class JmClient {
     throw Exception(favorite ? '该漫画已在收藏夹中' : '该漫画不在收藏夹中');
   }
 
+  /// 移动端收藏夹管理统一入口（POST /favorite_folder，按 type 区分动作）。
+  Future<void> _editFavoriteFolder(Map<String, String> data) async {
+    final json = await _postForm('/favorite_folder', data);
+    final status = _asString(json['status']);
+    if (status.isNotEmpty && status != 'ok') {
+      final message = _asString(json['msg']);
+      throw Exception(
+        '收藏夹操作失败: ${message.isEmpty ? status : message}',
+      );
+    }
+  }
+
+  /// 新建收藏夹（服务端返回不含 FID，需再查一次列表）。
+  Future<void> createFavoriteFolder(String name) {
+    return _editFavoriteFolder(<String, String>{
+      'type': 'add',
+      'folder_name': name,
+    });
+  }
+
+  /// 重命名收藏夹。
+  Future<void> renameFavoriteFolder(String folderId, String name) {
+    return _editFavoriteFolder(<String, String>{
+      'type': 'edit',
+      'folder_id': folderId,
+      'folder_name': name,
+    });
+  }
+
+  /// 删除收藏夹（服务端要求夹内为空）。
+  Future<void> deleteFavoriteFolder(String folderId) {
+    return _editFavoriteFolder(<String, String>{
+      'type': 'del',
+      'folder_id': folderId,
+    });
+  }
+
+  /// 把已收藏的漫画移入指定收藏夹（服务端不接受默认夹 '0'）。
+  Future<void> moveFavoriteAlbum(String albumId, String folderId) {
+    return _editFavoriteFolder(<String, String>{
+      'type': 'move',
+      'folder_id': folderId,
+      'aid': albumId,
+    });
+  }
+
+  /// 把漫画移回默认收藏夹：move 不支持 '0'，改为取消收藏后重新收藏。
+  Future<void> moveFavoriteToDefault(String albumId) async {
+    await setFavorite(albumId, favorite: false);
+    await setFavorite(albumId, favorite: true);
+  }
+
+  /// 只读取收藏夹列表（不含条目），默认收藏夹不在该列表中。
+  Future<List<FavoriteFolder>> favoriteFolders() async {
+    final data = await favoritePage(page: 1, folderId: '0');
+    return data.folders
+        .where(
+          (folder) =>
+              folder.name.isNotEmpty &&
+              folder.folderId.isNotEmpty &&
+              folder.folderId != '0',
+        )
+        .toList();
+  }
+
   void _applyCookies(HttpClientRequest request) {
     if (_cookies.isNotEmpty) {
       request.headers.set(
