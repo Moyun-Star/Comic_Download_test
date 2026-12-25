@@ -44,24 +44,14 @@ class _HistoryPageState extends State<HistoryPage> {
     if (local != null) {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => LocalChaptersPage(
-            state: widget.state,
-            comic: local!,
-            initialChapterIndex: item.chapterIndex,
-            initialPageIndex: item.pageIndex,
-          ),
+          builder: (_) =>
+              LocalChaptersPage(state: widget.state, comic: local!),
         ),
       );
     } else {
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => AlbumPage(
-            state: widget.state,
-            albumId: item.albumId,
-            initialChapterIndex: item.chapterIndex,
-            initialPageIndex: item.pageIndex,
-            autoOpenReader: true,
-          ),
+          builder: (_) => AlbumPage(state: widget.state, albumId: item.albumId),
         ),
       );
     }
