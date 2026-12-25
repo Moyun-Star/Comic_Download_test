@@ -29,10 +29,27 @@ class _FavoritesPageState extends State<FavoritesPage> {
   String _syncMessage = '';
   late int _layoutMode;
 
+  /// 本地缓存超过该时长即与服务器对账，保证和网页端一致。
+  static const Duration _syncTtl = Duration(minutes: 3);
+
   @override
   void initState() {
     super.initState();
     _layoutMode = ComicLayout.normalize(widget.state.config.value.layoutMode);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _autoSync());
+  }
+
+  /// 进入页面时自动同步：本地有未同步的本地改动或缓存过期就向服务器拉一次。
+  Future<void> _autoSync() async {
+    if (!mounted || _syncing) return;
+    if (widget.state.config.value.username.trim().isEmpty) return;
+    final updatedAt = widget.state.favorites.data.updatedAt;
+    final fresh =
+        updatedAt > 0 &&
+        DateTime.now().millisecondsSinceEpoch - updatedAt <
+            _syncTtl.inMilliseconds;
+    if (fresh && !widget.state.favoritesDirty) return;
+    await _sync(silent: true);
   }
 
   void _setLayoutMode(int mode) {
@@ -49,7 +66,19 @@ class _FavoritesPageState extends State<FavoritesPage> {
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _sync() async {
+  static String _formatSyncTime(int millis) {
+    final time = DateTime.fromMillisecondsSinceEpoch(millis);
+    String two(int value) => value.toString().padLeft(2, '0');
+    final now = DateTime.now();
+    final sameDay =
+        now.year == time.year &&
+        now.month == time.month &&
+        now.day == time.day;
+    final hm = '${two(time.hour)}:${two(time.minute)}';
+    return sameDay ? hm : '${two(time.month)}-${two(time.day)} $hm';
+  }
+
+  Future<void> _sync({bool silent = false}) async {
     if (_syncing) return;
     setState(() {
       _syncing = true;
@@ -61,7 +90,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           if (mounted) setState(() => _syncMessage = message);
         },
       );
-      _toast('收藏夹已更新，共 ${data.count} 部');
+      if (!silent) _toast('收藏夹已更新，共 ${data.count} 部');
     } catch (e) {
       _toast(e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -149,6 +178,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
             ? '已取消收藏 $removed 部'
             : '已取消收藏 $removed 部，失败 ${failures.length} 部\n${failures.join('\n')}',
       );
+      // 操作后与服务器对账，保证网页端与本机展示一致。
+      await _sync(silent: true);
     } catch (e) {
       _toast(e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -291,6 +322,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
           : '已移动 ${ids.length - failures.length} 部，失败 ${failures.length} 部\n'
                 '${failures.join('\n')}',
     );
+    await _sync(silent: true);
   }
 
   @override
@@ -374,9 +406,23 @@ class _FavoritesPageState extends State<FavoritesPage> {
                     ],
                     const Spacer(),
                     if (data.count > 0)
-                      Text(
-                        '共 ${data.count} 部',
-                        style: Theme.of(context).textTheme.bodySmall,
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '共 ${data.count} 部',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          if (data.updatedAt > 0)
+                            Text(
+                              '同步于 ${_formatSyncTime(data.updatedAt)}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: Theme.of(context).colorScheme.outline,
+                              ),
+                            ),
+                        ],
                       ),
                   ],
                 ),
@@ -399,7 +445,12 @@ class _FavoritesPageState extends State<FavoritesPage> {
                   ),
                 ),
               ],
-              Expanded(child: _buildBody(data)),
+              Expanded(
+                child: RefreshIndicator(
+                  onRefresh: () => _sync(silent: true),
+                  child: _buildBody(data),
+                ),
+              ),
               if (_selectionMode)
                 SafeArea(
                   child: Container(
@@ -461,15 +512,30 @@ class _FavoritesPageState extends State<FavoritesPage> {
     );
   }
 
+  /// 让空状态也可下拉刷新。
+  Widget _scrollable(Widget child) {
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: child,
+        ),
+      ),
+    );
+  }
+
   Widget _buildBody(FavoriteData data) {
     if (data.folders.isEmpty) {
-      return MessagePanel(
-        icon: Icons.star_border,
-        message:
-            '还没有收藏数据\n'
-            '点击右上角同步按钮，登录后从服务器拉取 JM 收藏夹',
-        actionLabel: _syncing ? null : '更新收藏夹',
-        onAction: _syncing ? null : _sync,
+      return _scrollable(
+        MessagePanel(
+          icon: Icons.star_border,
+          message:
+              '还没有收藏数据\n'
+              '下拉或点击右上角同步按钮，登录后从服务器拉取 JM 收藏夹',
+          actionLabel: _syncing ? null : '更新收藏夹',
+          onAction: _syncing ? null : _sync,
+        ),
       );
     }
     final visibleFolders = data.folders
@@ -480,12 +546,15 @@ class _FavoritesPageState extends State<FavoritesPage> {
         )
         .toList();
     if (visibleFolders.isEmpty) {
-      return const MessagePanel(
-        icon: Icons.inbox_outlined,
-        message: '收藏夹暂无漫画',
+      return _scrollable(
+        const MessagePanel(
+          icon: Icons.inbox_outlined,
+          message: '收藏夹暂无漫画',
+        ),
       );
     }
     return ListView.builder(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
       itemCount: visibleFolders.length,
       itemBuilder: (_, index) => _buildFolder(visibleFolders[index]),

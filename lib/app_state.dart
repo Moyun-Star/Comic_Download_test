@@ -23,6 +23,9 @@ class AppState extends ChangeNotifier {
   bool initializing = false;
   bool isProbing = false;
 
+  /// 本地发生过收藏变更（收藏/取消/移动），下次打开收藏夹时需与服务器对账。
+  bool favoritesDirty = false;
+
   AppState({
     required this.config,
     required this.history,
@@ -124,6 +127,7 @@ class AppState extends ChangeNotifier {
     }
     final data = await client.favoriteAll(onProgress: onProgress);
     await favorites.save(data);
+    favoritesDirty = false;
     addLog('收藏夹同步完成：共 ${data.count} 部');
     return data;
   }
@@ -148,6 +152,7 @@ class AppState extends ChangeNotifier {
     }
     await _ensureLoggedIn();
     await client.setFavorite(item.albumId, favorite: favorite);
+    favoritesDirty = true;
     if (favorite) {
       await favorites.addComic(item);
       addLog('已加入收藏夹：JM${item.albumId}');
@@ -213,6 +218,7 @@ class AppState extends ChangeNotifier {
       await client.moveFavoriteAlbum(albumId, targetFolderId);
     }
     await favorites.moveComic(albumId, targetFolderId);
+    favoritesDirty = true;
     addLog('已移动收藏：JM$albumId');
   }
 
@@ -225,6 +231,7 @@ class AppState extends ChangeNotifier {
     await _ensureLoggedIn();
     await client.setFavorite(item.albumId, favorite: true);
     await favorites.addComic(item);
+    favoritesDirty = true;
     addLog('已加入收藏夹：JM${item.albumId}');
     if (folderId.isNotEmpty && folderId != '0') {
       try {
@@ -260,6 +267,7 @@ class AppState extends ChangeNotifier {
       '批量取消收藏完成：成功 $removed 部'
       '${failures.isEmpty ? '' : '，失败 ${failures.length} 部'}',
     );
+    if (removed > 0) favoritesDirty = true;
     if (removed == 0 && failures.isNotEmpty) {
       throw Exception(failures.first);
     }
