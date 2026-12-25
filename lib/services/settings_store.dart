@@ -22,8 +22,10 @@ class AppConfig {
   final bool autoUpdateCheck;
   final bool autoCleanCache;
   final int maxConcurrent;
-  /// 界面与字体缩放百分比：90 / 100 / 115 / 130。
+  /// 界面缩放百分比（50-150）：整体放大/缩小 UI 与字体。
   final int uiScalePercent;
+  /// 字体缩放百分比（50-150）：仅缩放文字。
+  final int fontScalePercent;
   /// 作品列表显示模式：0=大卡片 1=中卡片 2=小卡片 3=列表
   final int layoutMode;
   final int themeMode;
@@ -49,6 +51,7 @@ class AppConfig {
     this.autoCleanCache = true,
     this.maxConcurrent = 32,
     this.uiScalePercent = 100,
+    this.fontScalePercent = 100,
     this.layoutMode = 0,
     this.themeMode = 0,
     this.themePreset = 0,
@@ -74,6 +77,7 @@ class AppConfig {
     bool? autoCleanCache,
     int? maxConcurrent,
     int? uiScalePercent,
+    int? fontScalePercent,
     int? layoutMode,
     int? themeMode,
     int? themePreset,
@@ -98,6 +102,7 @@ class AppConfig {
       autoCleanCache: autoCleanCache ?? this.autoCleanCache,
       maxConcurrent: maxConcurrent ?? this.maxConcurrent,
       uiScalePercent: uiScalePercent ?? this.uiScalePercent,
+      fontScalePercent: fontScalePercent ?? this.fontScalePercent,
       layoutMode: layoutMode ?? this.layoutMode,
       themeMode: themeMode ?? this.themeMode,
       themePreset: themePreset ?? this.themePreset,
@@ -124,6 +129,7 @@ class AppConfig {
     'autoCleanCache': autoCleanCache,
     'maxConcurrent': maxConcurrent,
     'uiScalePercent': uiScalePercent,
+    'fontScalePercent': fontScalePercent,
     'layoutMode': layoutMode,
     'themeMode': themeMode,
     'themePreset': themePreset,
@@ -138,7 +144,6 @@ class AppConfig {
         (json[key] as num?)?.toInt() ?? fallback;
     bool boolean(String key, bool fallback) => json[key] as bool? ?? fallback;
     String text(String key) => json[key]?.toString() ?? '';
-    final savedScale = integer('uiScalePercent', 100);
     return AppConfig(
       username: text('username'),
       password: text('password'),
@@ -156,9 +161,8 @@ class AppConfig {
       autoUpdateCheck: boolean('autoUpdateCheck', true),
       autoCleanCache: boolean('autoCleanCache', true),
       maxConcurrent: integer('maxConcurrent', 32).clamp(1, 50),
-      uiScalePercent: const <int>[90, 100, 115, 130].contains(savedScale)
-          ? savedScale
-          : 100,
+      uiScalePercent: integer('uiScalePercent', 100).clamp(50, 150),
+      fontScalePercent: integer('fontScalePercent', 100).clamp(50, 150),
       layoutMode: integer('layoutMode', 0).clamp(0, 3),
       themeMode: integer('themeMode', 0).clamp(0, 2),
       themePreset: integer('themePreset', 0).clamp(0, 2),

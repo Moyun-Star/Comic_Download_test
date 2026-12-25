@@ -819,17 +819,29 @@ class _SettingsPageState extends State<SettingsPage> {
               (value) => _commitConfig(_config.copyWith(customBgDark: value)),
             ),
           ],
-          _dropdown<int>(
-            label: '界面与字体缩放',
+          _ScaleSlider(
+            label: '界面缩放（整体 UI + 字体）',
             value: _config.uiScalePercent,
+            onChanged: (value) =>
+                _commitConfig(_config.copyWith(uiScalePercent: value)),
+          ),
+          _ScaleSlider(
+            label: '字体缩放（仅文字）',
+            value: _config.fontScalePercent,
+            onChanged: (value) =>
+                _commitConfig(_config.copyWith(fontScalePercent: value)),
+          ),
+          _dropdown<int>(
+            label: '默认漫画显示形式',
+            value: _config.layoutMode,
             items: const {
-              90: '小 90%',
-              100: '标准 100%',
-              115: '大 115%',
-              130: '特大 130%',
+              0: '大卡片',
+              1: '中卡片',
+              2: '小卡片',
+              3: '列表',
             },
             onChanged: (value) =>
-                _config = _config.copyWith(uiScalePercent: value),
+                _config = _config.copyWith(layoutMode: value),
           ),
           _switch(
             '启动时自动检查更新',
@@ -1168,6 +1180,109 @@ class _ColorPickerDialogState extends State<_ColorPickerDialog> {
           child: const Text('确定'),
         ),
       ],
+    );
+  }
+}
+
+/// 50%-150% 缩放条：支持滑块拖动（步长 1%）与文本框直接输入。
+class _ScaleSlider extends StatefulWidget {
+  final String label;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  const _ScaleSlider({
+    required this.label,
+    required this.value,
+    required this.onChanged,
+  });
+
+  @override
+  State<_ScaleSlider> createState() => _ScaleSliderState();
+}
+
+class _ScaleSliderState extends State<_ScaleSlider> {
+  static const int _min = 50;
+  static const int _max = 150;
+
+  late double _current = widget.value.toDouble();
+  late final TextEditingController _controller =
+      TextEditingController(text: '${widget.value}');
+
+  @override
+  void didUpdateWidget(covariant _ScaleSlider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value) {
+      _current = widget.value.toDouble();
+      _controller.text = '${widget.value}';
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _apply(int percent, {bool commit = true}) {
+    final value = percent.clamp(_min, _max);
+    setState(() {
+      _current = value.toDouble();
+      _controller.text = '$value';
+    });
+    if (commit && value != widget.value) widget.onChanged(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(widget.label, style: theme.textTheme.bodyMedium),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 86,
+                child: TextField(
+                  controller: _controller,
+                  keyboardType: TextInputType.number,
+                  textAlign: TextAlign.end,
+                  style: theme.textTheme.bodyMedium,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    suffixText: '%',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 8,
+                    ),
+                  ),
+                  onSubmitted: (text) =>
+                      _apply(int.tryParse(text.trim()) ?? widget.value),
+                  onTapOutside: (_) {
+                    FocusScope.of(context).unfocus();
+                    _apply(int.tryParse(_controller.text.trim()) ?? widget.value);
+                  },
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: _current,
+            min: _min.toDouble(),
+            max: _max.toDouble(),
+            divisions: _max - _min,
+            label: '${_current.round()}%',
+            onChanged: (value) => _apply(value.round(), commit: false),
+            onChangeEnd: (value) => _apply(value.round()),
+          ),
+        ],
+      ),
     );
   }
 }

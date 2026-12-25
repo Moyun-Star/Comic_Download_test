@@ -89,11 +89,29 @@ class _ComicDownloaderAppState extends State<ComicDownloaderApp> {
           darkTheme: _theme(darkSeed, Brightness.dark, config),
           builder: (context, child) {
             final media = MediaQuery.of(context);
-            return MediaQuery(
+            // 界面缩放：整体放大/缩小；字体缩放：只放大/缩小文字。
+            final uiScale = (config.uiScalePercent / 100).clamp(0.5, 1.5);
+            final fontScale = (config.fontScalePercent / 100).clamp(0.5, 1.5);
+            final scaled = MediaQuery(
               data: media.copyWith(
-                textScaler: TextScaler.linear(config.uiScalePercent / 100),
+                size: media.size / uiScale,
+                padding: media.padding / uiScale,
+                viewInsets: media.viewInsets / uiScale,
+                viewPadding: media.viewPadding / uiScale,
+                devicePixelRatio: media.devicePixelRatio * uiScale,
+                textScaler: TextScaler.linear(fontScale),
               ),
               child: child ?? const SizedBox.shrink(),
+            );
+            if ((uiScale - 1).abs() < 0.005) return scaled;
+            // 用 FittedBox 把缩小后的画布拉伸回屏幕，等价于整体缩放 UI（含字体）。
+            return FittedBox(
+              fit: BoxFit.fill,
+              child: SizedBox(
+                width: media.size.width / uiScale,
+                height: media.size.height / uiScale,
+                child: scaled,
+              ),
             );
           },
           home: MainShell(state: widget.state),
