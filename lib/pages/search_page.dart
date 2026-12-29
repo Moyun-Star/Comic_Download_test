@@ -27,7 +27,8 @@ class _SearchPageState extends State<SearchPage> {
   final TextEditingController _query = TextEditingController();
   final FocusNode _focus = FocusNode();
   int _mainTag = 0;
-  String _order = 'mv';
+  // 默认按最新排序。
+  String _order = 'mr';
   String _time = 'a';
   int _page = 1;
   int _total = 0;

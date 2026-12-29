@@ -10,6 +10,7 @@ import '../services/legacy_migrator.dart';
 import '../services/settings_store.dart';
 import '../services/update_checker.dart';
 import '../widgets/update_dialog.dart';
+import 'online_reader_page.dart';
 
 class SettingsPage extends StatefulWidget {
   final AppState state;
@@ -213,6 +214,11 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (confirmed != true) return;
     await widget.state.native.clearCache();
+    // 缓存文件已被删除，在线阅读器内存里的下载结果和已解码图片必须一起作废，
+    // 否则再次阅读会直接命中指向已删除文件的缓存，表现为“图片加载失败”。
+    ReaderImageCache.forgetAll();
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
     await _loadCacheSize();
     _message('缓存已清理，已下载漫画未受影响');
   }

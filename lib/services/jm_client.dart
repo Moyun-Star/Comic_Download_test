@@ -97,6 +97,7 @@ class JmClient {
       return false;
     }
   }
+
   bool get isImageDomainProbeFresh =>
       _fastImageDomainAt > 0 &&
       DateTime.now().millisecondsSinceEpoch - _fastImageDomainAt <= _probeTtlMs;
@@ -481,9 +482,7 @@ class JmClient {
     final status = _asString(json['status']);
     if (status.isNotEmpty && status != 'ok') {
       final message = _asString(json['msg']);
-      throw Exception(
-        '收藏操作失败: ${message.isEmpty ? status : message}',
-      );
+      throw Exception('收藏操作失败: ${message.isEmpty ? status : message}');
     }
     return _asString(json['type']);
   }
@@ -491,10 +490,7 @@ class JmClient {
   /// 明确地把本子设为已收藏 / 未收藏。
   ///
   /// 服务端只提供 Toggle，若实际动作与预期不符会自动再次请求回滚，避免状态被误翻转。
-  Future<void> setFavorite(
-    String albumId, {
-    required bool favorite,
-  }) async {
+  Future<void> setFavorite(String albumId, {required bool favorite}) async {
     final type = await _toggleFavorite(albumId);
     if (type.isEmpty) return;
     final nowFavorite = type == 'add';
@@ -513,9 +509,7 @@ class JmClient {
     final status = _asString(json['status']);
     if (status.isNotEmpty && status != 'ok') {
       final message = _asString(json['msg']);
-      throw Exception(
-        '收藏夹操作失败: ${message.isEmpty ? status : message}',
-      );
+      throw Exception('收藏夹操作失败: ${message.isEmpty ? status : message}');
     }
   }
 
@@ -721,7 +715,11 @@ class JmClient {
     final rawSpoiler = raw['is_spoiler'];
     final isSpoiler = rawSpoiler == null
         ? '${raw['spoiler']}' == '2'
-        : const <String>{'1', '2', 'true'}.contains('$rawSpoiler'.toLowerCase());
+        : const <String>{
+            '1',
+            '2',
+            'true',
+          }.contains('$rawSpoiler'.toLowerCase());
     return AlbumComment(
       commentId: _asString(raw['CID'] ?? raw['cid'] ?? raw['comment_id']),
       nickname: _asString(raw['nickname'] ?? raw['username']),
@@ -919,11 +917,7 @@ class JmClient {
         final fid = _asString(raw['FID'] ?? raw['0']);
         final name = _asString(raw['name'] ?? raw['2']);
         folders.add(
-          FavoriteFolder(
-            folderId: fid,
-            name: name,
-            items: const <ComicItem>[],
-          ),
+          FavoriteFolder(folderId: fid, name: name, items: const <ComicItem>[]),
         );
       }
     }
@@ -992,7 +986,11 @@ class JmClient {
         onProgress,
       );
       groups.add(
-        FavoriteFolder(folderId: folder.folderId, name: folder.name, items: items),
+        FavoriteFolder(
+          folderId: folder.folderId,
+          name: folder.name,
+          items: items,
+        ),
       );
     }
     return FavoriteData(

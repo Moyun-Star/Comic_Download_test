@@ -5,7 +5,11 @@ class Episode {
   final String photoId;
   final String index;
   final String title;
-  const Episode({required this.photoId, required this.index, required this.title});
+  const Episode({
+    required this.photoId,
+    required this.index,
+    required this.title,
+  });
 }
 
 @immutable

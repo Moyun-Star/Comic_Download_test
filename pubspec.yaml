@@ -1,7 +1,7 @@
 name: comicdownloader
 description: "漫画下载器 Flutter 版，采用 GPL-3.0 开源许可。"
 publish_to: 'none'
-version: 2.27.3+90
+version: 2.27.4+91
 
 environment:
   sdk: ^3.14.3
