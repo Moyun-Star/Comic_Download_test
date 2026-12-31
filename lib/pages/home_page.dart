@@ -71,11 +71,15 @@ class _HomePageState extends State<HomePage> {
                     TextField(
                       controller: _idController,
                       keyboardType: TextInputType.text,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: '漫画 ID / JM 车牌号',
                         hintText: '例如 1461140 或 JM1461140',
-                        border: OutlineInputBorder(),
-                        prefixIcon: Icon(Icons.tag),
+                        border: const OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.tag),
+                        suffixIcon: IconButton(
+                          onPressed: _idController.clear,
+                          icon: const Icon(Icons.clear),
+                        ),
                       ),
                       onSubmitted: (_) => download.start(_idController.text),
                     ),
